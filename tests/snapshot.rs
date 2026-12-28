@@ -1,5 +1,5 @@
 // Offscreen only. Do not sample the desktop or enumerate real windows here.
-fn screenshot(name:&str,w:i32,h:i32,draw:impl FnOnce(HDC)){
+pub(super) fn screenshot(name:&str,w:i32,h:i32,draw:impl FnOnce(HDC)){
     use std::io::Write as _;
     unsafe{
         let dc=CreateCompatibleDC(null_mut());

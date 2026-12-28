@@ -42,6 +42,8 @@ const ROW: i32 = 66;
 mod native;
 use native::*;
 mod view;
+#[cfg(test)]
+mod window_test;
 fn choose(hwnd: HWND, save: bool, project: bool) -> Option<PathBuf> {
     choose_at(hwnd, save, project, None)
 }
@@ -863,7 +865,11 @@ impl Editor {
             self.width = r.right;
             self.height = r.bottom;
             self.zoom = self.zoom.min(self.max_zoom());
-            buffered(window, r.right, r.bottom, |dc| self.draw(dc));
+            buffered(window, r.right, r.bottom, |dc| {
+                self.draw(dc);
+                #[cfg(test)]
+                window_test::painted(dc, r.right, r.bottom);
+            });
             EndPaint(hwnd, &ps);
         }
     }
@@ -1479,6 +1485,7 @@ mod pictures {
         unsafe {
             DestroyWindow(hwnd);
         }
+        window_test::run(ui);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
