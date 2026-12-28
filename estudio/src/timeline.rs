@@ -314,6 +314,34 @@ pub fn render_document(
 pub fn length(clips: &[Clip]) -> u64 {
     clips.iter().map(Clip::finish).max().unwrap_or(0)
 }
+/// Keep every edit in the document, but don't open a decoder per cut when
+/// consecutive pieces read the same continuous source with identical effects.
+fn render_segments(clips: &[Clip]) -> Vec<Clip> {
+    let mut order: Vec<_> = clips.iter().enumerate().collect();
+    order.sort_by_key(|(i, c)| (c.track.map_or(*i, usize::from), c.at));
+    let mut result: Vec<Clip> = Vec::with_capacity(order.len());
+    for (_, clip) in order {
+        if let Some(last) = result.last_mut()
+            && last.track.is_some()
+            && last.track == clip.track
+            && last.finish() == clip.at
+            && last.end == clip.start
+            && last.path == clip.path
+        {
+            let mut aligned = clip.clone();
+            aligned.start = last.start;
+            aligned.at = last.at;
+            aligned.end = last.end;
+            if aligned == *last {
+                last.end = clip.end;
+                continue;
+            }
+        }
+        result.push(clip.clone());
+    }
+    result
+}
+
 fn compose(
     exe: &Path,
     format: Export,
@@ -329,9 +357,7 @@ fn compose(
     let mut audio = String::new();
     let mut audios = 0;
     let mut layer = 0;
-    let mut order: Vec<_> = clips.iter().enumerate().collect();
-    order.sort_by_key(|(i, c)| c.track.map_or(*i, usize::from));
-    for (i, (_, c)) in order.into_iter().enumerate() {
+    for (i, c) in render_segments(clips).iter().enumerate() {
         cmd.args([
             "-threads",
             "2",
@@ -672,6 +698,14 @@ mod tests {
             peaks: Default::default(),
             poster: Default::default(),
         };
+        v.track = Some(0);
+        let (a, mut b) = v.split(1000).unwrap();
+        assert_eq!(render_segments(&[a.clone(), b.clone()]), [v.clone()]);
+        b.gain = 50;
+        assert_eq!(render_segments(&[a.clone(), b.clone()]).len(), 2);
+        b.gain = 100;
+        b.track = Some(1);
+        assert_eq!(render_segments(&[a, b]).len(), 2);
         v = v.drag(Handle::Left, 600);
         assert_eq!((v.at, v.start, v.finish()), (600, 600, 5000));
         v = v.drag(Handle::Right, -300);
