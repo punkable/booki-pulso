@@ -29,7 +29,7 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked -p booki-estudio --test montage -- --ignored
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked --workspace --bins preview_ -- --ignored
+          cargo test --locked --workspace --bins preview_ -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $options = ffmpeg -hide_banner -h filter=gfxcapture 2>&1 | Out-String
           Write-Output "Window backend options: hwnd=$($options.Contains('hwnd')) duplication=$($options.Contains('dup_frames')) aspect=$($options.Contains('scale_aspect'))"

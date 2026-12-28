@@ -229,7 +229,11 @@ fn paint(dc: HDC, p: &Picker) {
     c.text(rect(54, 426, 510, 28), &p.sound, INK, -14);
     c.text(
         rect(54, 455, 531, 23),
-        "Para juegos, usa el modo sin bordes. Esc para salir.",
+        if p.wgc {
+            "Usa esta opción en juegos. Una imagen estática puede detener el vídeo."
+        } else {
+            "Para juegos, usa el modo sin bordes. Esc para salir."
+        },
         DIM,
         13,
     );
@@ -449,6 +453,7 @@ mod pictures {
             quality: "1440p    /    60 fps".into(),
             sound: "Todo el audio del PC y micrófono".into(),
             demo: true,
+            available: true,
             ..Default::default()
         };
         screenshot("pulso.png", 824, 500, |dc| paint(dc, &picker));
@@ -499,6 +504,37 @@ fn preview_window_capture() {
             ])
             .status()
             .unwrap();
+        let graph = super::capture_filter(target.id, "30", 1920, "1080").unwrap();
+        let mut probe = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-filter_complex",
+                &graph,
+                "-frames:v",
+                "3",
+                "-f",
+                "null",
+                "-",
+            ])
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut supported = false;
+        for frame in 0..100 {
+            if let Some(done) = probe.try_wait().unwrap() {
+                supported = done.success();
+                break;
+            }
+            let dc = GetDC(window);
+            SetDCBrushColor(dc, if frame % 2 == 0 { GOLD } else { CARD });
+            FillRect(dc, &rect(0, 0, 320, 180), GetStockObject(DC_BRUSH));
+            ReleaseDC(window, dc);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _ = probe.kill();
+        let _ = probe.wait();
+        println!("Synthetic WGC three-frame capture: {supported}");
         DestroyWindow(window);
         assert!(target.size().is_none());
         assert!(result.success());

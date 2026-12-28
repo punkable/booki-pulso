@@ -756,7 +756,25 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             _ => return false,
         },
         WM_KEYDOWN if w == 32 && l & (1 << 30) == 0 => ui.action(hwnd, 6),
-        WM_TIMER if w == 2 => ui.tick(hwnd),
+        WM_TIMER if w == 2 => {
+            let before = (
+                ui.player.pos,
+                ui.player.playing,
+                ui.status,
+                ui.player.current.is_some(),
+            );
+            ui.tick(hwnd);
+            if before
+                == (
+                    ui.player.pos,
+                    ui.player.playing,
+                    ui.status,
+                    ui.player.current.is_some(),
+                )
+            {
+                return true;
+            }
+        }
         WM_TIMER if w == 3 => {
             if ui.drag.is_none() {
                 ui.autosave();

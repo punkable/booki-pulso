@@ -58,6 +58,16 @@ struct Recorder {
 fn error() -> io::Error {
     io::Error::other("recorder failed")
 }
+fn capture_filter(id: usize, fps: &str, width: u32, height: &str) -> io::Result<String> {
+    if id == 0 || !matches!(fps, "30" | "60") || !matches!(height, "1080" | "1440") {
+        return Err(error());
+    }
+    // New FFmpeg versions duplicate static frames by default. The pinned build
+    // only emits compositor updates, so this mode is opt-in for moving content.
+    Ok(format!(
+        "gfxcapture=hwnd={id}:max_framerate={fps}:width={width}:height={height}:resize_mode=scale_aspect,hwdownload,format=bgra,fps={fps},format=yuv420p"
+    ))
+}
 impl Recorder {
     fn start(&mut self) -> io::Result<()> {
         if self.segments == 0 {
@@ -75,10 +85,10 @@ impl Recorder {
             return Err(error());
         }
         if let Some(id) = graphics {
-            if id == 0 {
-                return Err(error());
-            }
-            cmd.args(["-filter_complex",&format!("gfxcapture=hwnd={id}:max_framerate={}:width={width}:height={}:resize_mode=scale_aspect:dup_frames=1,hwdownload,format=bgra,fps={},format=yuv420p",self.fps,self.height,self.fps)]);
+            cmd.args([
+                "-filter_complex",
+                &capture_filter(id, &self.fps, width, &self.height)?,
+            ]);
         } else if let Some((w, h)) = self.source {
             #[cfg(windows)]
             let (w, h, input) = match self.target {
@@ -348,7 +358,7 @@ fn worker() -> io::Result<()> {
             .output()
             .is_ok_and(|o| {
                 let text = String::from_utf8_lossy(&o.stdout);
-                ["hwnd", "dup_frames", "scale_aspect", "max_framerate"]
+                ["hwnd", "scale_aspect", "max_framerate"]
                     .iter()
                     .all(|k| text.contains(k))
             });
@@ -475,4 +485,12 @@ fn main() {
         println!("ERROR");
         std::process::exit(1)
     }
+}
+
+#[test]
+fn window_filter_requires_an_explicit_handle() {
+    assert!(capture_filter(0, "60", 1920, "1080").is_err());
+    let graph = capture_filter(1234, "60", 1920, "1080").unwrap();
+    assert!(graph.starts_with("gfxcapture=hwnd=1234:"));
+    assert!(!graph.contains("monitor") && !graph.contains("dup_frames"));
 }
