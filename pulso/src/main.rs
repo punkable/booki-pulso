@@ -121,11 +121,11 @@ impl Recorder {
                 "-f",
                 "lavfi",
                 "-i",
-                "testsrc2=size=320x180:rate=30",
+                &format!("testsrc2=size=640x360:rate={}", self.fps),
                 "-f",
                 "lavfi",
                 "-i",
-                "sine=frequency=550:sample_rate=48000",
+                "sine=frequency=550:sample_rate=48000,volume=0.15",
                 "-c:a",
                 "aac",
                 "-shortest",
@@ -345,7 +345,7 @@ fn worker() -> io::Result<()> {
         return Err(error());
     }
     let source = match mode.to_str() {
-        Some("--test-pattern") => None,
+        Some("--test-pattern" | "--practice") => None,
         #[cfg(windows)]
         Some("--primary" | "--window") => Some(windows::prepare()?),
         _ => return Err(error()),
@@ -372,7 +372,9 @@ fn worker() -> io::Result<()> {
     } else {
         (None, false)
     };
-    let label = if mode == "--window" {
+    let label = if mode == "--practice" {
+        "Ensayo"
+    } else if mode == "--window" {
         "Ventana"
     } else {
         "Pantalla"

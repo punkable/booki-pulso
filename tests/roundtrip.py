@@ -23,7 +23,7 @@ def streams(path):
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp).resolve()
-    with sp.Popen([exe("pulso"), "--test-pattern", ffmpeg, folder, "30", "1080", "silent","--monthly"],
+    with sp.Popen([exe("pulso"), "--practice", ffmpeg, folder, "30", "1080", "silent","--monthly"],
                   text=True, stdin=sp.PIPE, stdout=sp.PIPE) as worker:
         for cmd, state in [("", "RECORDING"), ("PAUSE", "PAUSED"), ("RESUME", "RECORDING"),
                            ("CUT", "READY"), ("RESUME", "RECORDING"), ("STOP", "SAVED")]:
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as tmp:
             if state == "RECORDING":
                 time.sleep(.55)
         assert worker.wait(10) == 0
-    takes = sorted(folder.glob("????-??/*/*.mp4"), key=lambda path:path.name[-7:])
+    takes = sorted(folder.glob("????-??/Ensayo */*.mp4"), key=lambda path:path.name[-7:])
     assert len(takes) == 2 and takes[0].name.endswith("001.mp4") and takes[1].name.endswith("002.mp4")
     for index, take in enumerate(takes):
         chapters=json.loads(sp.check_output([probe,"-v","error","-show_chapters","-of","json",take]))["chapters"]
