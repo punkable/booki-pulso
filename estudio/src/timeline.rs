@@ -458,7 +458,15 @@ impl Preview {
 }
 /// Bound decoding to two seconds, skipping layers outside the current interval.
 pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    let duration = length(clips).saturating_sub(at).min(2000);
+    decode(exe, format, clips, at, false)
+}
+pub fn still(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
+    decode(exe, format, clips, at, true)
+}
+fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> io::Result<Preview> {
+    let duration = length(clips)
+        .saturating_sub(at)
+        .min(if still { 66 } else { 2000 });
     if duration == 0 || clips.len() > MAX {
         return Err(invalid());
     }
@@ -472,7 +480,13 @@ pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Resul
         .iter()
         .filter(|c| c.at < at + duration && c.finish() > at)
     {
+        if still && !c.video {
+            continue;
+        }
         let mut layer = c.clone();
+        if still {
+            layer.audio = false;
+        }
         layer.start += at.saturating_sub(c.at);
         layer.at = c.at.saturating_sub(at);
         layer.end = c.end.min(layer.start + duration - layer.at);

@@ -58,6 +58,16 @@ fn text(dc: HDC, s: &str, mut r: RECT, color: u32) {
         );
     }
 }
+fn rounded(dc: HDC, r: RECT, color: u32) {
+    unsafe {
+        let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+        let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+        SetDCBrushColor(dc, color);
+        RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
+        SelectObject(dc, brush);
+        SelectObject(dc, pen);
+    }
+}
 fn fill(dc: HDC, r: RECT, color: u32) {
     unsafe {
         let brush = GetStockObject(DC_BRUSH);
@@ -173,6 +183,7 @@ impl Editor {
     fn fit(&mut self) {
         let max = self.clips.iter().map(Clip::finish).max().unwrap_or(10000);
         self.span = (max + max / 8).max(1000);
+        self.player.pos = self.player.pos.min(length(&self.clips));
         self.selected = self.selected.min(self.clips.len().saturating_sub(1));
         self.scroll = self.scroll.min(self.clips.len().saturating_sub(1));
     }
@@ -222,7 +233,8 @@ impl Editor {
             Ok(Ok(Done::Cleared)) => self.status = "Caché de ondas vaciada.",
             Ok(Ok(Done::Written)) => {
                 self.dirty = false;
-                self.status = "Proyecto guardado. Conserva los vídeos originales.";
+                self.status =
+                    "Proyecto guardado. Puede incluir rutas locales. Conserva los originales.";
             }
             Ok(Ok(Done::Project(format, clips))) => {
                 self.clips = clips;
@@ -323,6 +335,7 @@ impl Editor {
                     self.pending_save = true;
                     self.player.current = None;
                     self.fit();
+                    self.seek(hwnd, self.player.pos, false);
                     self.status = if id == 1 {
                         "Cambio deshecho"
                     } else {
@@ -425,13 +438,14 @@ impl Editor {
             self.clips[d.index] = d.clip.drag(d.handle, delta);
         }
     }
-    fn up(&mut self) {
+    fn up(&mut self, hwnd: HWND) {
         if let Some(d) = self.drag.take() {
             if d.clip != self.clips[d.index] {
                 let next = std::mem::replace(&mut self.clips[d.index], d.clip);
                 self.checkpoint();
                 self.clips[d.index] = next;
                 self.fit();
+                self.seek(hwnd, self.player.pos, false);
             }
             unsafe {
                 ReleaseCapture();
@@ -523,6 +537,7 @@ impl Editor {
             _ => {}
         }
         self.fit();
+        self.seek(hwnd, self.player.pos, false);
     }
     fn draw(&self, dc: HDC) {
         fill(dc, rect(0, 0, self.width, self.height), 0x201e1d);
@@ -539,7 +554,7 @@ impl Editor {
         .enumerate()
         {
             let x = 18 + i as i32 * 126;
-            fill(
+            rounded(
                 dc,
                 rect(x, 14, 116, 36),
                 if i == 6 { TAN } else { 0x393636 },
@@ -551,6 +566,7 @@ impl Editor {
                 if i == 6 { 0x201e1d } else { WHITE },
             );
         }
+        fill(dc, rect(0, 92, self.width, self.height - 92), 0x171616);
         let (w, h) = self.format.size();
         text(
             dc,
@@ -559,8 +575,8 @@ impl Editor {
             TAN,
         );
         text(dc, self.status, rect(18, 55, self.width - 36, 30), MUTED);
-        fill(dc, rect(0, 92, self.width, self.height - 92), 0x171616);
-        fill(dc, rect(22, 155, 144, 46), TAN);
+
+        rounded(dc, rect(22, 155, 144, 46), TAN);
         text(
             dc,
             if self.player.playing {
@@ -571,7 +587,20 @@ impl Editor {
             rect(42, 155, 120, 46),
             0x201e1d,
         );
-        text(dc, "PULSO    /    Estudio", rect(22, 111, 220, 32), TAN);
+        unsafe {
+            DrawIconEx(
+                dc,
+                22,
+                108,
+                LoadIconW(GetModuleHandleW(null()), 1usize as _),
+                36,
+                36,
+                0,
+                null_mut(),
+                DI_NORMAL,
+            );
+        }
+        text(dc, "Pulso    /    Estudio", rect(69, 111, 210, 32), TAN);
         let clock = |t: u64| format!("{:02}:{:02}.{:01}", t / 60000, t / 1000 % 60, t / 100 % 10);
         text(
             dc,
@@ -774,7 +803,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_SIZE => {}
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
         WM_MOUSEMOVE if ui.drag.is_some() => ui.moved(x, y),
-        WM_LBUTTONUP | WM_CAPTURECHANGED => ui.up(),
+        WM_LBUTTONUP | WM_CAPTURECHANGED => ui.up(hwnd),
         WM_MOUSEWHEEL if ui.drag.is_none() => {
             ui.scroll = if (w >> 16) as i16 > 0 {
                 ui.scroll.saturating_sub(1)
@@ -974,6 +1003,37 @@ mod pictures {
         ui.player.current = Some(preview(&ui.exe, ui.format, &ui.clips, 2600).unwrap());
         ui.status = "Pausa    ·    Espacio para reproducir";
         screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
+        // Play across the first block boundary and pause using the same controls as the window.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                null(),
+                WS_POPUP,
+                0,
+                0,
+                320,
+                180,
+                null_mut(),
+                null_mut(),
+                GetModuleHandleW(null()),
+                null(),
+            )
+        };
+        assert!(!hwnd.is_null());
+        ui.down(hwnd, LEFT, TOP - 20, false);
+        ui.action(hwnd, 6);
+        let start = std::time::Instant::now();
+        while ui.player.pos < 2200 {
+            assert!(start.elapsed().as_secs() < 30 && ui.player.playing);
+            std::thread::sleep(std::time::Duration::from_millis(32));
+            ui.tick(hwnd);
+        }
+        ui.action(hwnd, 6);
+        assert!(!ui.player.playing);
+        unsafe {
+            DestroyWindow(hwnd);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

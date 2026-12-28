@@ -12,7 +12,7 @@ Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus to
 ## Una sesión de prueba
 
 1. En la compilación conjunta de Booki, abre **Ajustes → Complementos**. Activa Pulso o Estudio y acepta la instalación de FFmpeg si hace falta.
-2. En **Pulso**, selecciona la salida del PC, activa el micrófono si lo necesitas y comprueba los niveles. Se captura la pantalla principal completa.
+2. En **Pulso**, selecciona la salida del PC, activa el micrófono si lo necesitas y comprueba los niveles. Puedes confirmar la captura de la pantalla principal o elegir una ventana visible. Para juegos prueba el modo sin bordes.
 3. Confirma la grabación. Usa **Pausar** para continuar en el mismo vídeo, **Cortar** para cerrar una toma y **Detener** para terminar la sesión.
 4. En **Estudio**, elige horizontal o vertical y exporta a un archivo nuevo. Una transición pide dos vídeos. Con un solo vídeo puedes añadir una superposición y música local.
 5. Para acortar pausas, el análisis local identifica intervalos de silencio. El motor admite conservar márgenes de voz y volver a exportar sin tocar el original.
@@ -52,7 +52,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 Para verificar vídeo y audio generados sin capturar el escritorio, instala FFmpeg y FFprobe, ejecuta `cargo build --workspace --locked` y después `python tests/roundtrip.py`. Las pruebas no necesitan micrófono ni acceso a documentos.
 
-El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos temporales de vídeo y PCM sin cifrar dentro de la carpeta de sesión. Si se interrumpe la escritura, pueden quedar archivos recuperables en .pulso. No usar con información sensible durante las pruebas. La selección de ventana, la vista previa secundaria y el ajuste automático durante la toma siguen pendientes.
+El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos temporales de vídeo y PCM sin cifrar dentro de la carpeta de sesión. Si se interrumpe la escritura, pueden quedar archivos recuperables en .pulso. No usar con información sensible durante las pruebas. La captura de ventana usa GDI y puede dar una imagen negra en juegos con presentación exclusiva o contenido protegido. No cambia a la pantalla completa si pierde la ventana. La vista previa del segundo monitor se reserva para la captura de pantalla. El ajuste automático durante la toma sigue pendiente.
 
 ## Del dock a Estudio
 
@@ -78,3 +78,14 @@ El dock inicia el proceso solo al pedir una acción. Pulso enumera dispositivos 
 Durante la grabación los comandos son PAUSE, RESUME, CUT y STOP. El vídeo queda preparado para otra toma al recibir READY. La política de pérdida de cada fuente permite esperar en silencio, buscar el dispositivo predeterminado o finalizar la toma. La captura usa temporalmente PCM estéreo de 48 kHz, unos 691 MB por hora y fuente además del vídeo. Reservar espacio también para la copia final.
 
 Estudio admite una superposición y una pista de fondo al exportar un clip. Al unir dos vídeos permite fundido a negro, disolución o desplazamiento con mezcla progresiva del audio a 30 fps de vídeo. Las dos operaciones se hacen por separado en esta versión. Los avisos de interfaz se generan localmente y no se mezclan en el vídeo.
+
+
+## Trabajar en la línea de tiempo
+
+Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 15 fps, con audio mono. Al pausar y desplazarte se calcula un solo fotograma. El MP4 del montaje se codifica a 30 fps.
+
+Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
+
+En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio en PC** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
+
+Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Esto afecta a la codificación, no a toda la composición.

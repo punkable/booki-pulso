@@ -1,6 +1,6 @@
 use super::*;
 use booki_estudio::timeline::{Preview, length, preview};
-use std::time::Instant;
+use std::{sync::Arc, time::Instant};
 use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 #[derive(Default)]
@@ -11,6 +11,7 @@ pub(super) struct Player {
     started: Option<Instant>,
     pending: Option<Receiver<io::Result<Preview>>>,
     sound: Vec<u8>,
+    ticket: Option<Arc<()>>,
 }
 impl Drop for Player {
     fn drop(&mut self) {
@@ -31,6 +32,7 @@ impl Player {
         self.started = None;
         self.playing = false;
         self.pending = None;
+        self.ticket = None;
         unsafe {
             KillTimer(hwnd, 2);
         }
@@ -92,11 +94,22 @@ impl Editor {
     fn request(&mut self, at: u64) {
         let (tx, rx) = mpsc::channel();
         self.player.pending = Some(rx);
+        let owner = Arc::new(());
+        let ticket = Arc::downgrade(&owner);
+        self.player.ticket = Some(owner);
+        let playing = self.player.playing;
         let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
         std::thread::spawn(move || {
             static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _guard = DECODE.lock().unwrap_or_else(|e| e.into_inner());
-            let _ = tx.send(preview(&exe, format, &clips, at));
+            if ticket.strong_count() == 0 {
+                return;
+            }
+            let _ = tx.send(if playing {
+                preview(&exe, format, &clips, at)
+            } else {
+                booki_estudio::timeline::still(&exe, format, &clips, at)
+            });
         });
     }
     pub fn tick(&mut self, hwnd: HWND) {

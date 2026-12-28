@@ -108,3 +108,19 @@ pub fn clear() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn cache_listing_never_includes_projects_or_unrelated_files() {
+    let dir = booki_media::folder(&std::env::temp_dir(), "wave-cache-test").unwrap();
+    for name in [
+        "0000000000000001.peaks",
+        "0000000000000002.pulso",
+        "music.peaks",
+        "keep.mp4",
+    ] {
+        fs::write(dir.join(name), []).unwrap();
+    }
+    let found = files(&dir, "peaks");
+    assert_eq!(found, vec![dir.join("0000000000000001.peaks")]);
+    fs::remove_dir_all(dir).unwrap();
+}

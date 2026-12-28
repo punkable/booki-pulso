@@ -79,7 +79,15 @@ fn paint(dc: HDC, p: &Picker) {
                 bottom: y + h,
             };
             SetDCBrushColor(dc, color);
-            FillRect(dc, &r, GetStockObject(DC_BRUSH));
+            if w == 640 || w < 12 {
+                FillRect(dc, &r, GetStockObject(DC_BRUSH));
+            } else {
+                let pen = SelectObject(dc, GetStockObject(NULL_PEN));
+                let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
+                RoundRect(dc, x, y, x + w, y + h, 16, 16);
+                SelectObject(dc, brush);
+                SelectObject(dc, pen);
+            }
         };
         block(0, 0, 640, 504, 0x201e1d);
         SetBkMode(dc, TRANSPARENT as i32);
@@ -117,7 +125,18 @@ fn paint(dc: HDC, p: &Picker) {
         );
         let old = SelectObject(dc, font);
         let tan = 0x75aadf;
-        label(24, 16, 570, "PULSO     /     Ventana o juego", tan);
+        DrawIconEx(
+            dc,
+            24,
+            10,
+            LoadIconW(GetModuleHandleW(null()), 1usize as _),
+            40,
+            40,
+            0,
+            null_mut(),
+            DI_NORMAL,
+        );
+        label(75, 16, 540, "Pulso     /     Ventana o juego", tan);
         label(
             24,
             53,
@@ -130,9 +149,10 @@ fn paint(dc: HDC, p: &Picker) {
             let on = p.selected == Some(i);
             block(24, y, 592, 44, if on { 0x634638 } else { 0x343231 });
             if on {
-                block(24, y, 4, 44, tan)
+                block(24, y + 8, 4, 28, tan);
+                label(556, y + 6, 48, "✓", tan)
             }
-            label(42, y + 6, 550, s, if on { tan } else { 0xfaf9f8 });
+            label(42, y + 6, 500, s, if on { tan } else { 0xfaf9f8 });
         }
         if p.rows.is_empty() {
             label(
@@ -165,7 +185,7 @@ fn paint(dc: HDC, p: &Picker) {
             if p.selected.is_some() { tan } else { 0x393636 },
         );
         label(
-            481,
+            502,
             450,
             126,
             "Grabar",

@@ -83,6 +83,9 @@ fn synthetic_montage() {
             .unwrap()
             .contains("peaks")
     );
+    let still = booki_estudio::timeline::still(&exe, view, &loaded, 800).unwrap();
+    assert_eq!(still.pixels.len(), 384 * 216 * 4);
+    assert!(still.pcm.is_empty());
     let first = preview(&exe, view, &loaded, 0).unwrap();
     assert_ne!(first.frame(0), first.frame(800));
     assert!(first.pcm.iter().any(|v| *v != 0));
