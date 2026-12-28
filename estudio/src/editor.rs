@@ -1874,6 +1874,15 @@ mod pictures {
             DestroyWindow(hwnd);
         }
         window_test::run(ui);
-        std::fs::remove_dir_all(dir).unwrap();
+        // A cancelled preview may still have its MP4 open on Windows.
+        for attempt in 0..=100 {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => break,
+                Err(e) if matches!(e.raw_os_error(), Some(32 | 145)) && attempt < 100 => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(e) => panic!("fixture cleanup failed: {e}"),
+            }
+        }
     }
 }

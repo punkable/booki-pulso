@@ -531,8 +531,10 @@ fn compose(
                 }
             }
             if hold > 0 {
+                // Some MP4 decoders report zero frame duration. Give tpad a
+                // constant cadence or the outgoing image can drop to black.
                 filters.push_str(&format!(
-                    "setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={}ms,",
+                    "setpts=PTS-STARTPTS,fps={fps}:round=up,tpad=stop_mode=clone:stop_duration={}ms,",
                     hold + 100
                 ));
                 if skip > 0 {

@@ -111,6 +111,20 @@ fn synthetic_montage() {
         assert_eq!(shot.pixels.len(), 384 * 216 * 4);
         assert_eq!(chunk.pcm.len(), 192000);
         assert_ne!(chunk.frame(900), chunk.frame(1220));
+        if entry.holds() {
+            // testsrc2 is bright on the left. At the cut and during a
+            // slide it must remain visible under the incoming frame.
+            let lit = |pixels: &[u8], width: usize| {
+                pixels
+                    .chunks_exact(width * 4)
+                    .flat_map(|row| row[..width].as_chunks::<4>().0)
+                    .filter(|p| p[..3].iter().any(|v| *v > 60))
+                    .count()
+                    > 200
+            };
+            assert!(lit(chunk.frame(1000), chunk.w as usize));
+            assert!(lit(shot.frame(1180), shot.w as usize));
+        }
     }
     assert_eq!(right.split(1500).unwrap().1.entry, Entry::Cut);
     let mut layer = animated.drag(Handle::Right, -1000);
