@@ -629,32 +629,39 @@ impl Preview {
 }
 /// Bound decoding to two seconds, skipping layers outside the current interval.
 pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, false, RATE)
+    decode(exe, format, clips, at, None, RATE)
 }
 pub fn still(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, true, RATE)
+    decode(exe, format, clips, at, Some(384), RATE)
+}
+/// Focus mode decodes a single 720p image on pause, never a full playback block.
+pub fn inspect_frame(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
+    decode(exe, format, clips, at, Some(1280), RATE)
 }
 pub fn reduced(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, false, 12)
+    decode(exe, format, clips, at, None, 12)
 }
 fn decode(
     exe: &Path,
     format: Export,
     clips: &[Clip],
     at: u64,
-    still: bool,
+    still_width: Option<u32>,
     rate: u64,
 ) -> io::Result<Preview> {
+    let still = still_width.is_some();
     let duration = length(clips)
         .saturating_sub(at)
         .min(if still { 41 } else { 2000 });
     if duration == 0 || clips.len() > MAX {
         return Err(invalid());
     }
+    let long = still_width.unwrap_or(384);
+    let short = long * 9 / 16;
     let (w, h) = if format.size().0 > format.size().1 {
-        (384, 216)
+        (long, short)
     } else {
-        (216, 384)
+        (short, long)
     };
     let mut active = Vec::new();
     for c in clips
@@ -698,7 +705,7 @@ fn decode(
     if !out.status.success()
         || out.stdout.is_empty()
         || out.stdout.len() % stride != 0
-        || out.stdout.len() > stride * 49
+        || out.stdout.len() > stride * if still { 1 } else { 49 }
         || out.stderr.len() > 384000
     {
         return Err(invalid());

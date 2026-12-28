@@ -103,6 +103,7 @@ impl Editor {
         let playing = self.player.playing;
         self.player.requested = Some(Instant::now());
         let reduced = self.player.reduced;
+        let focus = self.focus_view;
         let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
         std::thread::spawn(move || {
             static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -114,6 +115,8 @@ impl Editor {
                 booki_estudio::timeline::reduced(&exe, format, &clips, at)
             } else if playing {
                 preview(&exe, format, &clips, at)
+            } else if focus {
+                booki_estudio::timeline::inspect_frame(&exe, format, &clips, at)
             } else {
                 booki_estudio::timeline::still(&exe, format, &clips, at)
             });

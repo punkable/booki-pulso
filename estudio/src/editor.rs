@@ -396,6 +396,9 @@ impl Editor {
         match id {
             61 => {
                 self.focus_view = !self.focus_view;
+                if self.focus_view && !self.player.playing && !self.clips.is_empty() {
+                    self.seek(hwnd, self.player.pos, false);
+                }
                 self.hover = None;
                 return;
             }
@@ -554,7 +557,11 @@ impl Editor {
             }
             6 => {
                 if playing {
-                    self.status = "Pausa"
+                    if self.focus_view {
+                        self.seek(hwnd, self.player.pos, false);
+                    } else {
+                        self.status = "Pausa"
+                    }
                 } else {
                     self.seek(hwnd, self.player.pos, true)
                 }
@@ -759,6 +766,11 @@ impl Editor {
         };
         self.player.pause(hwnd);
         self.selected = i;
+        self.status = if c.video {
+            "Arrastra el fragmento para moverlo o usa los bordes para recortar."
+        } else {
+            "Arrastra la onda para ajustar el volumen o la parte superior para mover el audio."
+        };
         let (a, b) = self.bounds(c);
         if right {
             self.menu(hwnd, i);

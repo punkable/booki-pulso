@@ -81,6 +81,17 @@ impl Editor {
         let target = rect((w - a) / 2, 58 + (h - 153 - b) / 2, a, b);
         if let Some(v) = &self.player.current {
             c.image(target, v.frame(self.player.pos), v.w as _, v.h as _);
+            let mode = if self.player.playing {
+                format!("Reproducción · {} fps", v.rate)
+            } else {
+                format!(
+                    "Fotograma {}   ·   {} × {}",
+                    self.notes.frame(self.player.pos),
+                    v.w,
+                    v.h
+                )
+            };
+            c.center(rect(w / 2 - 170, 9, 340, 40), &mode, DIM, 14);
         }
         if let Some(line) = self
             .notes
@@ -88,7 +99,8 @@ impl Editor {
             .iter()
             .find(|s| (s.at..s.end).contains(&self.player.pos))
         {
-            let r = rect(target.left + a / 12, target.bottom - 60, a * 5 / 6, 38);
+            let width = (line.text.chars().count() as i32 * 10 + 42).min(a * 5 / 6);
+            let r = rect(target.left + (a - width) / 2, target.bottom - 60, width, 38);
             c.tint(r, 0, 6, 0.8);
             c.center(r, &line.text, INK, -17);
         }
@@ -546,8 +558,9 @@ impl Editor {
             .iter()
             .find(|s| (s.at..s.end).contains(&self.player.pos))
         {
-            let caption = rect(w / 2 - avail.0 / 3, screen.bottom - 36, avail.0 * 2 / 3, 28);
-            c.block(caption, BG, 5);
+            let width = (sub.text.chars().count() as i32 * 9 + 30).min(avail.0 * 2 / 3);
+            let caption = rect((w - width) / 2, screen.bottom - 36, width, 28);
+            c.tint(caption, 0, 5, 0.76);
             c.center(caption, &sub.text, INK, -15);
         }
         self.outline(c);
@@ -784,7 +797,7 @@ impl Editor {
                 let xx = self.px(self.notes.time(f));
                 if xx >= LEFT && xx < w - 54 {
                     c.text(
-                        rect(xx + 2, top - 33, 60, 25),
+                        rect(xx + 8, top - 34, 64, 24),
                         &format!("{}f", f),
                         if f == self.notes.frame(self.player.pos) {
                             GOLD

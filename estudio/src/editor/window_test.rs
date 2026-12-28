@@ -184,9 +184,34 @@ pub(super) fn run(mut ui: Editor) {
         take("audio.png");
         SendMessageW(hwnd, WM_KEYDOWN, 70, 0);
         assert!(check(|ui| ui.focus_view));
+        pump_until(|ui| ui.player.ready());
+        assert!(check(|ui| ui
+            .player
+            .current
+            .as_ref()
+            .is_some_and(|v| v.w == 1280 && v.h == 720 && v.pcm.is_empty())));
         take("format.png");
         SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
         assert!(check(|ui| !ui.focus_view));
+        click(hwnd, w - 346, 27);
+        assert!(check(|ui| ui.layout.swapped));
+        let drag = |x, y, end_x, end_y| {
+            SendMessageW(hwnd, WM_LBUTTONDOWN, 1, p(x, y));
+            SendMessageW(hwnd, WM_MOUSEMOVE, 1, p(end_x, end_y));
+            SendMessageW(hwnd, WM_LBUTTONUP, 0, p(end_x, end_y));
+        };
+        drag(220, 150, 270, 150);
+        drag(w / 2, top - 82, w / 2, top - 36);
+        assert!(check(|ui| ui.side() == 50 && ui.top() == top + 46));
+        let y = top + 46 + ROW + 39;
+        drag(375, y, 375, y + 10);
+        assert!(check(|ui| ui.clips[ui.selected].gain == 50));
+        pump_until(|ui| ui.player.ready());
+        take("layout.png");
+        click(hwnd, w - 303, 27);
+        assert!(check(|ui| !ui.layout.swapped
+            && ui.side() == 0
+            && ui.top() == top));
         DestroyWindow(hwnd);
         UnregisterClassW(name.as_ptr(), instance);
     }

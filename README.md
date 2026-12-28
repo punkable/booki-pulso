@@ -124,6 +124,8 @@ Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y op
 Arrastra los separadores o intercambia los paneles laterales en la barra superior. La distribución se recuerda en el archivo local de Estudio `workspace.json` y se puede restaurar sin modificar el proyecto.
 
 
+La reproducción usa una vista previa a 24 fps y puede pasar a 12 fps en equipos con decodificación lenta. Al pausar en el visor ampliado, Estudio solicita un único fotograma de 1280 × 720 o 720 × 1280, según la orientación. La exportación conserva la resolución y los fps del proyecto.
+
 ### Editar desde el visor
 
 Selecciona un vídeo y pulsa **Animar**. Arrastra el centro para moverlo, una esquina para cambiar la escala o el mando circular para girar el fragmento completo. El contorno responde al arrastre. Al soltar se recalcula la imagen. Esc cancela el gesto. El control de interpolación alterna entre lineal, acelerar, frenar y suavizar para todas las claves del fragmento.

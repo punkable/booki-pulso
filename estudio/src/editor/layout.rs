@@ -53,7 +53,8 @@ impl Editor {
         }
     }
     pub fn save_layout(&mut self) {
-        if self.layout.store().is_err() {
+        // The automated window exercises the splitters without changing user preferences.
+        if !cfg!(test) && self.layout.store().is_err() {
             self.status = "No se pudo guardar la distribución local."
         }
     }

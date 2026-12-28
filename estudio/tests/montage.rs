@@ -173,6 +173,9 @@ fn synthetic_montage() {
     let still = booki_estudio::timeline::still(&exe, view, &loaded, 800).unwrap();
     assert_eq!(still.pixels.len(), 384 * 216 * 4);
     assert!(still.pcm.is_empty());
+    let focus = booki_estudio::timeline::inspect_frame(&exe, view, &loaded, 800).unwrap();
+    assert_eq!(focus.pixels.len(), 1280 * 720 * 4);
+    assert!(focus.pcm.is_empty());
     let first = preview(&exe, view, &loaded, 0).unwrap();
     assert_ne!(first.frame(0), first.frame(800));
     let reduced = booki_estudio::timeline::reduced(&exe, view, &loaded, 0).unwrap();

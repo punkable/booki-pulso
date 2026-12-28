@@ -179,7 +179,7 @@ impl Canvas<'_> {
         let stride = w as u32 * 4;
         unsafe {
             let make = || on.CreateBitmap(size, Some(bytes.as_ptr().cast()), stride, &props);
-            let bitmap = if w > 256 {
+            let bitmap = if w.max(h) > 256 {
                 // One upload slot for moving video, never cache a stream of frames.
                 let mut frame = self.0.frame.borrow_mut();
                 if let Some(old) = frame.as_ref()
