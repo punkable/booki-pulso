@@ -55,3 +55,15 @@ with tempfile.TemporaryDirectory() as tmp:
                 "--duration-ms","200","--transition",transition],check=True,timeout=90)
         assert streams(dest)["width"] == 1920
     print("verified recording, pause, resume, cut, audio, overlay, trim, aspect ratios and collision protection")
+    source = folder / "pauses.mp4"
+    sp.run([ffmpeg,"-loglevel","error","-f","lavfi","-i","color=size=320x180:rate=30:duration=5",
+            "-f","lavfi","-i","sine=duration=5:sample_rate=48000","-af",
+            "volume=0:enable='between(t,1,3)+between(t,4,4.3)'",source],check=True)
+    intervals = sp.check_output([exe("estudio"),ffmpeg,source,"1500","analyze"],text=True).strip()
+    a,b = map(int,intervals.split("-"))
+    assert 1200 < a < 1300 and 2700 < b < 2800
+    short = folder / "no-pause.mp4"
+    sp.run([exe("estudio"),ffmpeg,source,short,"horizontal","1080","--remove",intervals],check=True)
+    assert streams(short)["height"]==1080
+    secs=float(sp.check_output([probe,"-v","error","-show_entries","format=duration","-of","csv=p=0",short]))
+    assert 3.35 < secs < 3.65, secs

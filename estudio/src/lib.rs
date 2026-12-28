@@ -1,4 +1,5 @@
 //! Project export settings and target-size estimation.
+pub mod silence;
 use booki_media::{Aspect, Resolution, dimensions};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frame {

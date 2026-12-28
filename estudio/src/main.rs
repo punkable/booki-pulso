@@ -26,6 +26,13 @@ fn execute() -> io::Result<()> {
     let dest = PathBuf::from(next()?);
     let invalid = io::ErrorKind::InvalidInput;
     let format = next()?;
+    if format == "analyze" {
+        let threshold = dest.to_str().and_then(|s| s.parse().ok()).ok_or(invalid)?;
+        for (a, b) in booki_estudio::silence::analyze(&exe, &input, threshold)? {
+            println!("{a}-{b}")
+        }
+        return Ok(());
+    }
     let (aspect, frame) = match format.to_str() {
         Some("horizontal") => (Aspect::Landscape, Frame::FitColor),
         Some("vertical") => (Aspect::Portrait, Frame::FitBlur),
@@ -41,6 +48,7 @@ fn execute() -> io::Result<()> {
     let mut transition = Transition::Dissolve;
     let mut duration = 300;
     let mut trim = Trim::default();
+    let mut remove = None;
     let mut music = None;
     let mut layer = None;
     let mut limit = None;
@@ -64,6 +72,7 @@ fn execute() -> io::Result<()> {
                     _ => return Err(invalid.into()),
                 }
             }
+            Some("--remove") => remove = Some(val),
             Some("--music") => music = Some(PathBuf::from(val)),
             Some("--overlay") => layer = Some(PathBuf::from(val)),
             Some("--mb") => limit = Some(u32::try_from(number()?).map_err(|_| invalid)?),
@@ -75,6 +84,18 @@ fn execute() -> io::Result<()> {
         resolution,
         frame,
     };
+    if let Some(raw) = remove {
+        if second.is_some()
+            || layer.is_some()
+            || music.is_some()
+            || limit.is_some()
+            || trim.start_ms != 0
+            || trim.end_ms.is_some()
+        {
+            return Err(invalid.into());
+        }
+        return export.remove_pauses(&exe, &input, &dest, raw.to_str().ok_or(invalid)?);
+    }
     if let Some(clip) = second {
         if music.is_some()
             || layer.is_some()

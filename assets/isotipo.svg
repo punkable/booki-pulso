@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" color="#203c33" role="img" aria-label="Pulso">
+<rect width="96" height="96" rx="26" fill="#203c33"/>
+<path fill="#ffbf68" fill-rule="evenodd" d="M19 55a31 31 0 1 1 60-9C54 39 33 60 19 55ZM41 25q-4-2-4 3v20q0 5 4 3l18-11q4-2 0-5Z"/>
+<path fill="none" stroke="#ef8869" stroke-width="9" stroke-linecap="round" d="M15 64C40 71 54 43 81 56"/>
+<path fill="none" stroke="#fff8ed" stroke-width="6" stroke-linecap="round" d="M26 77C45 78 57 60 73 67"/>
+</svg>

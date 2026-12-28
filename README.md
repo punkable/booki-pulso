@@ -1,14 +1,27 @@
-# Booki Pulso y Estudio
+![Pulso · Vídeo por Booki](assets/pulso.png)
 
-Complementos opcionales para [Booki](https://github.com/punkable/booki) en Windows. Proyecto en desarrollo. Rama de pruebas, sin instalador público.
+# Pulso
 
-| Biblioteca Rust | Alcance actual |
+Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus tomas con **Estudio**. Los dos complementos de Windows se pueden activar por separado.
+
+> Rama experimental. No hay versión pública ni instalador independiente. La imagen de portada es una ilustración de marca.
+
+## Una sesión de prueba
+
+1. En la compilación conjunta de Booki, abre **Ajustes → Complementos**. Activa Pulso o Estudio y acepta la instalación de FFmpeg si hace falta.
+2. En **Pulso**, selecciona la salida del PC, activa el micrófono si lo necesitas y comprueba los niveles. Se captura la pantalla principal completa.
+3. Confirma la grabación. Usa **Pausar** para continuar en el mismo vídeo, **Cortar** para cerrar una toma y **Detener** para terminar la sesión.
+4. En **Estudio**, elige horizontal o vertical y exporta a un archivo nuevo. Una transición pide dos vídeos. Con un solo vídeo puedes añadir una superposición y música local.
+5. Para acortar pausas, el análisis local identifica intervalos de silencio. El motor admite conservar márgenes de voz y volver a exportar sin tocar el original.
+
+| Componente | Trabajo |
 | --- | --- |
-| pulso | Política de reducción de carga para el perfil de grabación |
-| estudio | Encuadre vertical y cálculo de tasa de vídeo para un tamaño objetivo |
-| media | Dimensiones de salida horizontales y verticales |
+| Booki | Widget, paneles, controles y preferencias |
+| Pulso | Captura, audio, pausas y tomas |
+| Estudio | Encuadre, capas, mezcla, transiciones y exportación |
+| Media | Resoluciones y escritura de archivos sin sobrescritura |
 
-Los procesos experimentales usan FFmpeg externo. Pulso captura el monitor principal de Windows con audio WASAPI opcional. Estudio admite recorte temporal, superposición y exportación. La interfaz está a cargo de Booki. Consulta la [arquitectura propuesta](docs/arquitectura.md).
+[Arquitectura propuesta](docs/arquitectura.md) · [Isotipo](assets/isotipo.svg) · [Logotipo claro](assets/pulso.svg) · [Logotipo oscuro](assets/pulso-dark.svg)
 
 ## Verificación local
 
