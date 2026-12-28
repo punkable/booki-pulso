@@ -32,9 +32,12 @@ fn pump_until(f: impl Fn(&Editor) -> bool) {
         );
         let mut m = MSG::default();
         unsafe {
-            while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+            // A costly WM_PAINT can overlap the next playback tick on CI.
+            // Observe each message instead of waiting for an empty queue.
+            if PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 TranslateMessage(&m);
                 DispatchMessageW(&m);
+                continue;
             }
         }
         std::thread::sleep(Duration::from_millis(12));
@@ -96,9 +99,14 @@ pub(super) fn run(mut ui: Editor) {
                 assert!(DEST.replace(null_mut()).is_null());
             });
         };
+        pump_until(|ui| ui.film.strips.len() >= 2);
         click(hwnd, w / 2, top - 110);
         assert!(check(|ui| ui.player.playing));
-        pump_until(|ui| ui.player.pos >= 3750 && !ui.film.strips.is_empty());
+        pump_until(|ui| ui.player.pos >= 3750 || !ui.player.playing);
+        check(|ui| {
+            println!("playback at {} ms, status {}", ui.player.pos, ui.status);
+            true
+        });
         assert!(check(|ui| ui.player.playing));
         take("playing.png");
         click(hwnd, w / 2, top - 110);

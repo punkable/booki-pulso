@@ -44,6 +44,12 @@ fn synthetic_montage() {
             .unwrap()
             .success()
     );
+    use booki_estudio::timeline::Cover;
+    let cover = Cover::open(&exe, &input).unwrap();
+    assert_eq!(
+        cover.pixels.len(),
+        (Cover::WIDTH * Cover::HEIGHT * 4) as usize
+    );
     let mut base = Clip::open(&exe, &input, false).unwrap();
     use booki_estudio::timeline::{Key, frame, ripple, time};
     for index in 0..1000 {

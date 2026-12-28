@@ -1389,7 +1389,7 @@ mod pictures {
         strips(&mut ui);
         screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
         ui.clips = original;
-        ui.library = Some(library::Library::fixture(&ui.clips));
+        ui.library = Some(library::Library::fixture(&ui.exe, &video));
         screenshot("library.png", ui.width, ui.height, |dc| ui.draw(dc));
         ui.close_library(hwnd);
         ui.down(hwnd, ui.width - 180, 183, false);

@@ -297,17 +297,20 @@ impl Editor {
             } else {
                 c.icon(r, "\u{e8d6}", MINT, 20);
             }
-            let name = if clip.video {
-                clip.name()
-            } else {
-                format!("Audio · {}", clip.name())
-            };
+            let full_name = clip.name();
+            let stem = full_name
+                .rsplit_once('.')
+                .map_or(full_name.as_str(), |(s, _)| s);
+            let name = stem
+                .rsplit_once(" · ")
+                .filter(|(_, part)| part.starts_with("Toma "))
+                .map_or(stem, |(_, part)| part);
             let label = if self.layout.list {
                 rect(x + 78, y + 6, w - 84, 21)
             } else {
                 rect(x + 6, y + h - 24, w - 12, 21)
             };
-            c.text(label, &name, if active { GOLD } else { INK }, -12);
+            c.text(label, name, if active { GOLD } else { INK }, -12);
             let duration = clock(clip.end - clip.start);
             if self.layout.list {
                 c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
@@ -759,6 +762,19 @@ impl Editor {
             c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
             c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
         }
+        let media_tip = self
+            .hover
+            .and_then(|id| id.checked_sub(100))
+            .and_then(|index| self.clips.get(index))
+            .map(|clip| {
+                format!(
+                    "{}    ·    {}    ·    {} – {}",
+                    clip.name(),
+                    if clip.video { "Vídeo" } else { "Audio" },
+                    clock(clip.start),
+                    clock(clip.end)
+                )
+            });
         let tip = match self.hover {
             Some(0) => "Añadir vídeo    ·    Ctrl + I",
             Some(1) => "Deshacer    ·    Ctrl + Z",
@@ -799,7 +815,7 @@ impl Editor {
             Some(14) => "Abrir un proyecto reciente o vaciar la lista local",
             Some(20) => "Bajar el volumen un 5 %",
             Some(21) => "Subir el volumen un 5 %",
-            _ => self.status,
+            _ => media_tip.as_deref().unwrap_or(self.status),
         };
         c.text(
             rect(21, h - 27, w - 226, 24),

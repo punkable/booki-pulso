@@ -1,17 +1,18 @@
 //! Read only recognized takes, one page at a time. Dropping the receiver
 //! cancels outstanding thumbnails without blocking the window procedure.
 use super::*;
+use booki_estudio::timeline::Cover;
 const PAGE: usize = 6;
 pub(super) struct Library {
     pub items: Vec<PathBuf>,
     pub page: usize,
-    pub thumbs: Vec<Option<Clip>>,
+    pub thumbs: Vec<Option<Cover>>,
     pending: Option<Receiver<Event>>,
     pub hot: Option<usize>,
 }
 enum Event {
     Paths(Vec<PathBuf>),
-    Image(usize, Clip),
+    Image(usize, Option<Cover>),
 }
 impl Library {
     pub fn start(hwnd: HWND, exe: PathBuf, page: usize) -> Self {
@@ -34,9 +35,8 @@ impl Library {
                 return;
             }
             for (i, path) in work.into_iter().enumerate() {
-                if let Ok(c) = Clip::open(&exe, &path, false)
-                    && tx.send(Event::Image(i, c)).is_err()
-                {
+                let cover = Cover::open(&exe, &path).ok();
+                if tx.send(Event::Image(i, cover)).is_err() {
                     break;
                 }
             }
@@ -47,7 +47,7 @@ impl Library {
         Self {
             items: vec![],
             page,
-            thumbs: vec![None; PAGE],
+            thumbs: (0..PAGE).map(|_| None).collect(),
             pending: Some(rx),
             hot: None,
         }
@@ -57,7 +57,7 @@ impl Library {
             loop {
                 match rx.try_recv() {
                     Ok(Event::Paths(p)) => self.items = p,
-                    Ok(Event::Image(i, clip)) => self.thumbs[i] = Some(clip),
+                    Ok(Event::Image(i, clip)) => self.thumbs[i] = clip,
                     Err(mpsc::TryRecvError::Empty) => return,
                     Err(_) => break,
                 }
@@ -124,11 +124,11 @@ impl Library {
                 let image = rect(a + 9, b + 9, 248, 139);
                 c.block(image, BG, 5);
                 if let Some(clip) = &self.thumbs[i] {
-                    c.image(image, &clip.poster, 96, 54);
+                    c.image(image, &clip.pixels, Cover::WIDTH, Cover::HEIGHT);
                     c.block(rect(a + 168, b + 116, 80, 24), BG, 5);
                     c.center(
                         rect(a + 168, b + 116, 80, 24),
-                        &format!("{:.1} s", clip.duration() as f32 / 1000.),
+                        &format!("{:.1} s", clip.duration_ms as f32 / 1000.),
                         INK,
                         -12,
                     );
@@ -204,13 +204,10 @@ impl Editor {
 
 #[cfg(test)]
 impl Library {
-    pub fn fixture(clips: &[Clip]) -> Self {
-        let thumbs = clips
-            .iter()
-            .filter(|c| c.video)
-            .cloned()
-            .map(Some)
-            .collect::<Vec<_>>();
+    pub fn fixture(exe: &std::path::Path, path: &std::path::Path) -> Self {
+        let thumbs: Vec<_> = (0..2)
+            .map(|_| Some(Cover::open(exe, path).unwrap()))
+            .collect();
         let items = (1..=thumbs.len())
             .map(|i| PathBuf::from(format!("Ensayo · 18-04 · Toma {i:03}.mp4")))
             .collect();

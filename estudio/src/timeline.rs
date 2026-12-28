@@ -52,8 +52,20 @@ fn invalid() -> io::Error {
 const MIN: u64 = 16;
 pub const MAX: usize = 48;
 
-impl Clip {
-    pub fn open(exe: &Path, path: &Path, inset: bool) -> io::Result<Self> {
+/// A library page can hold six large covers. Timeline clips and undo
+/// snapshots retain only the smaller 96×54 poster, shared through Arc.
+pub struct Cover {
+    pub pixels: Vec<u8>,
+    pub duration_ms: u64,
+}
+impl Cover {
+    pub const WIDTH: i32 = 256;
+    pub const HEIGHT: i32 = 144;
+    pub fn open(exe: &Path, path: &Path) -> io::Result<Self> {
+        let (_, cover, _) = Self::read(exe, path, Self::WIDTH, Self::HEIGHT)?;
+        Ok(cover)
+    }
+    fn read(exe: &Path, path: &Path, w: i32, h: i32) -> io::Result<(PathBuf, Self, bool)> {
         let path = path.canonicalize()?;
         let (seconds, audio) = probe(exe, &path)?;
         let duration = (seconds * 1000.).round() as u64;
@@ -68,7 +80,7 @@ impl Clip {
                 "1",
                 "-an",
                 "-vf",
-                "scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2",
+                &format!("scale={w}:{h}:force_original_aspect_ratio=decrease,pad={w}:{h}:(ow-iw)/2:(oh-ih)/2"),
                 "-pix_fmt",
                 "bgra",
                 "-threads",
@@ -79,9 +91,24 @@ impl Clip {
             ])
             .stdout(Stdio::piped())
             .output()?;
-        if !poster.status.success() || poster.stdout.len() != 96 * 54 * 4 {
+        if !poster.status.success() || poster.stdout.len() != (w * h * 4) as usize {
             return Err(invalid());
         }
+        Ok((
+            path,
+            Self {
+                pixels: poster.stdout,
+                duration_ms: duration,
+            },
+            audio,
+        ))
+    }
+}
+
+impl Clip {
+    pub fn open(exe: &Path, path: &Path, inset: bool) -> io::Result<Self> {
+        let (path, poster, audio) = Cover::read(exe, path, 96, 54)?;
+        let duration = poster.duration_ms;
         Ok(Self {
             path,
             duration,
@@ -99,7 +126,7 @@ impl Clip {
             voice: false,
             inset,
             peaks: Default::default(),
-            poster: poster.stdout.into(),
+            poster: poster.pixels.into(),
         })
     }
     fn filters(&self) -> String {
