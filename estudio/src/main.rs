@@ -1,0 +1,54 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+use booki_estudio::{Export, Frame, Trim};
+use booki_media::{Aspect, Resolution};
+use std::{env, io, path::PathBuf};
+
+fn execute() -> io::Result<()> {
+    let mut args = env::args_os().skip(1);
+    let mut next = || args.next().ok_or(io::ErrorKind::InvalidInput);
+    let exe = PathBuf::from(next()?);
+    let input = PathBuf::from(next()?);
+    let dest = PathBuf::from(next()?);
+    let invalid = io::ErrorKind::InvalidInput;
+    let format = next()?;
+    let (aspect, frame) = match format.to_str() {
+        Some("horizontal") => (Aspect::Landscape, Frame::FitColor),
+        Some("vertical") => (Aspect::Portrait, Frame::FitBlur),
+        Some("crop") => (Aspect::Portrait, Frame::Crop),
+        _ => return Err(invalid.into()),
+    };
+    let resolution = match next()?.to_str() {
+        Some("1080") => Resolution::FullHd,
+        Some("1440") => Resolution::Qhd,
+        _ => return Err(invalid.into()),
+    };
+    let mut trim = Trim::default();
+    let mut layer = None;
+    let mut limit = None;
+    while let Some(key) = args.next() {
+        let val = args.next().ok_or(invalid)?;
+        let number = || {
+            val.to_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .ok_or(invalid)
+        };
+        match key.to_str() {
+            Some("--from-ms") => trim.start_ms = number()?,
+            Some("--to-ms") => trim.end_ms = Some(number()?),
+            Some("--overlay") => layer = Some(PathBuf::from(val)),
+            Some("--mb") => limit = Some(u32::try_from(number()?).map_err(|_| invalid)?),
+            _ => return Err(invalid.into()),
+        }
+    }
+    Export {
+        aspect,
+        resolution,
+        frame,
+    }
+    .render(&exe, &input, &dest, trim, layer.as_deref(), limit)
+}
+fn main() {
+    if execute().is_err() {
+        std::process::exit(1)
+    }
+}

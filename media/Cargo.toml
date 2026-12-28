@@ -3,3 +3,6 @@ name = "booki-media"
 edition.workspace = true
 version.workspace = true
 publish.workspace = true
+
+[dependencies]
+time = {version="0.3",features=["local-offset","formatting","macros"]}

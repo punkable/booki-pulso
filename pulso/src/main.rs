@@ -1,0 +1,348 @@
+//! Private line protocol. Booki owns the UI and both pipe ends.
+//! Closing the control pipe ends capture even when the dock exits unexpectedly.
+#![cfg_attr(windows, windows_subsystem = "windows")]
+#[cfg(windows)]
+mod windows;
+use booki_media::{ffmpeg, folder, publish, run, stamp};
+use std::{
+    env, fs,
+    io::{self, BufRead, Write},
+    path::PathBuf,
+    process::{Child, Stdio},
+    sync::mpsc::{self, Sender},
+    thread::{self, JoinHandle},
+    time::{Duration, Instant},
+};
+
+struct Audio {
+    stop: Sender<()>,
+    worker: JoinHandle<bool>,
+    path: PathBuf,
+}
+struct Segment {
+    child: Child,
+    audio: Vec<Audio>,
+    raw: PathBuf,
+}
+impl Drop for Segment {
+    fn drop(&mut self) {
+        for a in &self.audio {
+            let _ = a.stop.send(());
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+struct Recorder {
+    exe: PathBuf,
+    work: PathBuf,
+    source: Option<(i32, i32)>,
+    fps: String,
+    height: String,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    sound: String,
+    part: Option<Segment>,
+    segments: usize,
+    take: usize,
+    when: String,
+}
+
+fn error() -> io::Error {
+    io::Error::other("recorder failed")
+}
+impl Recorder {
+    fn start(&mut self) -> io::Result<()> {
+        if self.segments == 0 {
+            self.when = stamp()
+        }
+        let raw = self.work.join("capture.mkv");
+        let mut cmd = ffmpeg(&self.exe)?;
+        if let Some((w, h)) = self.source {
+            cmd.args([
+                "-f",
+                "gdigrab",
+                "-framerate",
+                &self.fps,
+                "-offset_x",
+                "0",
+                "-offset_y",
+                "0",
+                "-video_size",
+                &format!("{w}x{h}"),
+                "-i",
+                "desktop",
+            ]);
+        } else {
+            // Only synthetic frames and tones in test mode, including on CI.
+            cmd.args([
+                "-re",
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=320x180:rate=30",
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=550:sample_rate=48000",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ]);
+        }
+        let width = if self.height == "1440" { 2560 } else { 1920 };
+        let scale = format!(
+            "scale={width}:{}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+            self.height, self.height
+        );
+        cmd.args([
+            "-vf",
+            &scale,
+            "-c:v",
+            "libx264",
+            "-threads",
+            "4",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "20",
+            "-flush_packets",
+            "1",
+            "-pix_fmt",
+            "yuv420p",
+            "-g",
+            &self.fps,
+        ])
+        .arg(&raw)
+        .stdin(Stdio::piped());
+        let start = Instant::now();
+        #[cfg_attr(not(windows), allow(unused_mut))]
+        let mut part = Segment {
+            child: cmd.spawn()?,
+            raw,
+            audio: vec![],
+        };
+        #[cfg(windows)]
+        if self.source.is_some() && self.sound != "silent" {
+            for mic in [false, true] {
+                if mic && self.sound != "mix" {
+                    continue;
+                }
+                let path = self.work.join(if mic { "mic.pcm" } else { "system.pcm" });
+                let file = fs::File::create_new(&path)?;
+                let (stop, rx) = mpsc::channel();
+                let worker = thread::spawn(move || windows::capture(file, mic, rx, start).is_ok());
+                part.audio.push(Audio { stop, worker, path });
+            }
+        }
+        while part.raw.metadata().map_or(true, |m| m.len() == 0) {
+            if part.child.try_wait()?.is_some()
+                || start.elapsed() > Duration::from_secs(12)
+                || part.audio.iter().any(|a| a.worker.is_finished())
+            {
+                return Err(error());
+            }
+            thread::sleep(Duration::from_millis(40));
+        }
+        self.part = Some(part);
+        Ok(())
+    }
+    fn pause(&mut self) -> io::Result<()> {
+        let Some(mut part) = self.part.take() else {
+            return Ok(());
+        };
+        for a in &part.audio {
+            let _ = a.stop.send(());
+        }
+        part.child
+            .stdin
+            .take()
+            .ok_or_else(error)?
+            .write_all(b"q\n")?;
+        let now = Instant::now();
+        loop {
+            if let Some(status) = part.child.try_wait()? {
+                if !status.success() {
+                    return Err(error());
+                }
+                break;
+            }
+            if now.elapsed() > Duration::from_secs(15) {
+                return Err(error());
+            }
+            thread::sleep(Duration::from_millis(25));
+        }
+        let mut audio = vec![];
+        for a in part.audio.drain(..) {
+            if !a.worker.join().unwrap_or(false) {
+                return Err(error());
+            }
+            audio.push(a.path);
+        }
+        let path = self.work.join(format!("part{}.mkv", self.segments));
+        if audio.is_empty() {
+            fs::rename(&part.raw, &path)?
+        } else {
+            let mut cmd = ffmpeg(&self.exe)?;
+            cmd.arg("-i").arg(&part.raw);
+            for input in &audio {
+                cmd.args(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i"])
+                    .arg(input);
+            }
+            let mix = if audio.len() == 2 {
+                "[1:a][2:a]amix=inputs=2:duration=longest,apad[a]"
+            } else {
+                "[1:a]apad[a]"
+            };
+            run(cmd
+                .args([
+                    "-filter_complex",
+                    mix,
+                    "-map",
+                    "0:v",
+                    "-map",
+                    "[a]",
+                    "-c:v",
+                    "copy",
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "192k",
+                    "-shortest",
+                ])
+                .arg(path))?;
+            for input in audio {
+                fs::remove_file(input)?
+            }
+            fs::remove_file(&part.raw)?;
+        }
+        self.segments += 1;
+        Ok(())
+    }
+    fn save(&mut self) -> io::Result<()> {
+        self.pause()?;
+        if self.segments == 0 {
+            return Ok(());
+        }
+        let mut list = fs::File::create_new(self.work.join("list.txt"))?;
+        for i in 0..self.segments {
+            writeln!(list, "file part{i}.mkv")?
+        }
+        drop(list);
+        let tmp = self.work.join("out.mp4");
+        run(ffmpeg(&self.exe)?.current_dir(&self.work).args([
+            "-f",
+            "concat",
+            "-safe",
+            "1",
+            "-i",
+            "list.txt",
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            "out.mp4",
+        ]))?;
+        let name = format!("Pantalla · {} · Toma {:03}.mp4", self.when, self.take);
+        publish(&tmp, &self.work.parent().ok_or_else(error)?.join(name))?;
+        for i in 0..self.segments {
+            fs::remove_file(self.work.join(format!("part{i}.mkv")))?
+        }
+        fs::remove_file(self.work.join("list.txt"))?;
+        self.segments = 0;
+        self.take += 1;
+        Ok(())
+    }
+}
+fn worker() -> io::Result<()> {
+    let mut args = env::args_os().skip(1);
+    let mode = args.next().ok_or_else(error)?;
+    let exe = PathBuf::from(args.next().ok_or_else(error)?);
+    let root = PathBuf::from(args.next().ok_or_else(error)?);
+    let mut next = || {
+        args.next()
+            .and_then(|x| x.into_string().ok())
+            .ok_or_else(error)
+    };
+    let fps = next()?;
+    let height = next()?;
+    let sound = next()?;
+    if !matches!(fps.as_str(), "30" | "60")
+        || !matches!(height.as_str(), "1080" | "1440")
+        || !matches!(sound.as_str(), "pc" | "mix" | "silent")
+        || !root.is_absolute()
+    {
+        return Err(error());
+    }
+    let source = match mode.to_str() {
+        Some("--test-pattern") => None,
+        #[cfg(windows)]
+        Some("--primary") => Some(windows::prepare()?),
+        _ => return Err(error()),
+    };
+    let dir = folder(&root, &format!("Pantalla {}", stamp()))?;
+    let work = folder(&dir, ".pulso")?;
+    let mut r = Recorder {
+        exe,
+        work,
+        source,
+        fps,
+        height,
+        sound,
+        part: None,
+        segments: 0,
+        take: 1,
+        when: String::new(),
+    };
+    let (tx, rx) = mpsc::channel();
+    thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    r.start()?;
+    println!("RECORDING");
+    loop {
+        let message = match rx.recv_timeout(Duration::from_millis(150)) {
+            Ok(msg) => msg,
+            Err(mpsc::RecvTimeoutError::Disconnected) => "STOP".into(),
+            Err(_) => {
+                if let Some(part) = r.part.as_mut()
+                    && (part.child.try_wait()?.is_some()
+                        || part.audio.iter().any(|a| a.worker.is_finished()))
+                {
+                    return Err(error());
+                }
+                continue;
+            }
+        };
+        match message.as_str() {
+            "PAUSE" if r.part.is_some() => {
+                r.pause()?;
+                println!("PAUSED")
+            }
+            "RESUME" if r.part.is_none() => {
+                r.start()?;
+                println!("RECORDING")
+            }
+            "CUT" if r.part.is_some() || r.segments > 0 => {
+                r.save()?;
+                println!("READY")
+            }
+            "STOP" => {
+                r.save()?;
+                let _ = fs::remove_dir(r.work);
+                println!("SAVED");
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
+}
+fn main() {
+    if worker().is_err() {
+        println!("ERROR");
+        std::process::exit(1)
+    }
+}

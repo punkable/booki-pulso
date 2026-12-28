@@ -1,0 +1,35 @@
+name: Native media tests
+on:
+  push:
+    branches: [feature/native]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --workspace
+      - run: cargo build --locked --workspace --release
+      - name: Verify the media tools pinned by Booki
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP media.zip
+          Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba') { throw 'Unexpected archive' }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
+          $env:PATH = "$env:RUNNER_TEMP\ffmpeg-9.0.2-essentials_build\bin;$env:PATH"
+          python tests/roundtrip.py --release
+      - uses: actions/upload-artifact@v7
+        with:
+          name: booki-media-x64-test
+          retention-days: 3
+          path: |
+            target/release/booki-pulso.exe
+            target/release/booki-estudio.exe
