@@ -1,5 +1,9 @@
 //! All edits use integer milliseconds. Only an explicit export writes a video.
-use crate::{Export, notes::Notes};
+use crate::{
+    Export,
+    cinema::{Entry, Grade},
+    notes::Notes,
+};
 mod edit;
 use booki_media::{ffmpeg, folder, probe, publish, run};
 pub use edit::*;
@@ -20,6 +24,10 @@ pub struct Clip {
     pub track: Option<u8>,
     #[serde(default)]
     pub angle: i32,
+    #[serde(default)]
+    pub entry: Entry,
+    #[serde(default = "default_entry_ms")]
+    pub entry_ms: u64,
     #[serde(default)]
     pub curve: Curve,
     pub at: u64,
@@ -49,11 +57,14 @@ pub enum Handle {
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidInput.into()
 }
+fn default_entry_ms() -> u64 {
+    400
+}
 const MIN: u64 = 16;
 pub const MAX: usize = 48;
 
 /// A library page can hold six large covers. Timeline clips and undo
-/// snapshots retain only the smaller 96×54 poster, shared through Arc.
+/// snapshots retain only the smaller 192×108 poster, shared through Arc.
 pub struct Cover {
     pub pixels: Vec<u8>,
     pub duration_ms: u64,
@@ -107,13 +118,15 @@ impl Cover {
 
 impl Clip {
     pub fn open(exe: &Path, path: &Path, inset: bool) -> io::Result<Self> {
-        let (path, poster, audio) = Cover::read(exe, path, 96, 54)?;
+        let (path, poster, audio) = Cover::read(exe, path, 192, 108)?;
         let duration = poster.duration_ms;
         Ok(Self {
             path,
             duration,
             track: None,
             angle: 0,
+            entry: Entry::Cut,
+            entry_ms: default_entry_ms(),
             curve: Curve::default(),
             at: 0,
             start: 0,
@@ -299,9 +312,15 @@ pub fn render_document(
         format,
         clips,
         format.size(),
-        length(clips),
-        notes.fps() as u32,
-        burn,
+        Pass {
+            from: 0,
+            duration: length(clips),
+            fps: notes.fps() as u32,
+            burn,
+            grade: notes.grade,
+            still: false,
+            accel: true,
+        },
     )?;
     let duration = length(clips);
     if audios > 0 {
@@ -324,10 +343,11 @@ pub fn render_document(
     .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
     let stage = folder(dest.parent().ok_or_else(invalid)?, ".estudio")?;
     let tmp = stage.join("timeline.mp4");
-    let srt = stage.join("captions.srt");
+    let srt = stage.join("captions.ass");
     let result = (|| {
         if burn {
-            notes.write(&srt)?;
+            let (w, h) = format.size();
+            fs::write(&srt, notes.grade.ass(w as _, h as _, &notes.captions))?;
             cmd.current_dir(&stage);
         }
         run(cmd.arg(&tmp))?;
@@ -351,6 +371,7 @@ fn render_segments(clips: &[Clip]) -> Vec<Clip> {
         if let Some(last) = result.last_mut()
             && last.track.is_some()
             && last.track == clip.track
+            && clip.entry == Entry::Cut
             && last.finish() == clip.at
             && last.end == clip.start
             && last.path == clip.path
@@ -369,32 +390,88 @@ fn render_segments(clips: &[Clip]) -> Vec<Clip> {
     result
 }
 
+#[derive(Clone, Copy)]
+struct Pass {
+    from: u64,
+    duration: u64,
+    fps: u32,
+    burn: bool,
+    grade: Grade,
+    still: bool,
+    accel: bool,
+}
+
 fn compose(
     exe: &Path,
     format: Export,
     clips: &[Clip],
     (w, h): (u32, u32),
-    duration: u64,
-    fps: u32,
-    burn: bool,
+    pass: Pass,
 ) -> io::Result<(std::process::Command, usize)> {
+    let Pass {
+        from,
+        duration,
+        fps,
+        burn,
+        grade,
+        still,
+        accel,
+    } = pass;
     let mut cmd = ffmpeg(exe)?;
     cmd.args(["-nostdin", "-filter_complex_threads", "2"]);
     let mut graph = format!("color=c=black:s={w}x{h}:r={fps}:d={duration}ms[v0]");
     let mut audio = String::new();
     let mut audios = 0;
     let mut layer = 0;
+    // Hold the last visible frame beneath the incoming layer. Do not read past
+    // the trim, alter the timeline or extend audio into the following clip.
     let segments = render_segments(clips);
-    // Limit concurrent decoder sessions. Keep short scrubs on the CPU so
-    // opening a device never costs more than decoding the requested frame.
-    let accelerate = duration >= 1000
-        && segments.iter().filter(|c| c.video).count() <= 2
-        && matches!(
+    let layers = segments
+        .iter()
+        .enumerate()
+        .filter_map(|(idx, c)| {
+            let hold = segments
+                .get(idx + 1)
+                .filter(|n| {
+                    c.video
+                        && n.video
+                        && n.entry.holds()
+                        && n.track == c.track
+                        && n.at == c.finish()
+                })
+                .map_or(0, |n| n.entry_ms.min(n.end - n.start));
+            if c.at >= from + duration || c.finish() + hold <= from || (still && !c.video) {
+                return None;
+            }
+            let mut v = c.clone();
+            let elapsed = from.saturating_sub(c.at);
+            let mut skip = 0;
+            if from >= c.finish() {
+                // A seek inside a dissolve still needs the outgoing frame.
+                v.audio = false;
+                v.start = c.start.max(c.end.saturating_sub(250));
+                skip = from - c.finish() + c.end - v.start;
+            } else {
+                v.start += elapsed;
+            }
+            v.at = c.at.saturating_sub(from);
+            if still {
+                v.audio = false;
+            }
+            v.end = v.end.min(v.start + duration - v.at + skip);
+            Some((v, elapsed, hold, skip, c.entry_ms.min(c.end - c.start)))
+        })
+        .collect::<Vec<_>>();
+    let accelerate = accel
+        && !still
+        && duration >= 500
+        && layers.iter().filter(|l| l.0.video).count() <= 2
+        && !matches!(
             std::env::var("PULSO_ENCODER").as_deref(),
-            Ok("nvidia" | "amd" | "intel" | "hevc" | "av1" | "auto")
+            Ok("cpu" | "software")
         );
-    for (i, c) in segments.iter().enumerate() {
-        if accelerate && c.video && c.end - c.start >= 1000 {
+    for (i, (c, elapsed, hold, skip, transition)) in layers.into_iter().enumerate() {
+        if accelerate && c.video && c.end - c.start >= 500 {
             cmd.args(["-hwaccel", "auto"]);
         }
         cmd.args([
@@ -427,8 +504,42 @@ fn compose(
                     .replace("[front]", &format!("[front{i}]"))
             };
             let margin = 32 * w / format.size().0;
-            let (filters, pos) = c.transform(margin);
-            graph.push_str(&format!(";{chain};[base{i}]{filters}settb=AVTB,setpts=PTS-STARTPTS+{}/1000/TB[layer{i}];[v{layer}][layer{i}]overlay={pos}:repeatlast=0:eof_action=pass:enable='between(t,{:.3},{:.3})'[v{}]",c.at,c.at as f64/1000.,c.finish() as f64/1000.,layer+1));
+            let (mut filters, mut pos) = c.transform(margin);
+            if elapsed < transition && c.entry != Entry::Cut {
+                match c.entry {
+                    Entry::Fade | Entry::Dissolve => {
+                        let alpha = if c.entry == Entry::Dissolve {
+                            "format=yuva420p,"
+                        } else {
+                            ""
+                        };
+                        let flag = if c.entry == Entry::Dissolve {
+                            ":alpha=1"
+                        } else {
+                            ""
+                        };
+                        filters.push_str(&format!("{alpha}settb=AVTB,setpts=PTS-STARTPTS+{elapsed}/1000/TB,fade=t=in:st=0:d={transition}ms{flag},"));
+                    }
+                    Entry::Slide => {
+                        pos = pos.replacen(
+                            "x='",
+                            &format!("x='W*clip(1-(t*1000+{elapsed}-{})/{transition},0,1)+", c.at),
+                            1,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+            if hold > 0 {
+                filters.push_str(&format!(
+                    "setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={}ms,",
+                    hold + 100
+                ));
+                if skip > 0 {
+                    filters.push_str(&format!("trim=start={skip}ms,"));
+                }
+            }
+            graph.push_str(&format!(";{chain};[base{i}]{filters}settb=AVTB,setpts=PTS-STARTPTS+{}/1000/TB[layer{i}];[v{layer}][layer{i}]overlay={pos}:repeatlast=0:eof_action=pass:enable='gte(t,{:.3})*lt(t,{:.3})'[v{}]",c.at,c.at as f64/1000.,(c.finish()+hold-skip) as f64/1000.,layer+1));
             layer += 1;
         }
         if c.audio {
@@ -444,14 +555,22 @@ fn compose(
     if audios > 0 {
         graph.push_str(&format!(";{audio}amix=inputs={audios}:normalize=0:duration=longest,alimiter=limit=0.96:level=0:latency=1,apad[out]"));
     }
-    if burn {
-        graph.push_str(&format!(";[v{layer}]subtitles=filename=captions.srt:force_style='FontSize=17,Outline=1,MarginV=16'[captioned]"));
+    if grade.grain > 0 {
+        graph.push_str(&format!(
+            ";[v{layer}]noise=c0s={}:c0f=t+u[v{}]",
+            grade.grain,
+            layer + 1
+        ));
+        layer += 1;
     }
-    let output = if burn {
-        "[captioned]".into()
-    } else {
-        format!("[v{layer}]")
-    };
+    if burn {
+        graph.push_str(&format!(
+            ";[v{layer}]subtitles=filename=captions.ass[v{}]",
+            layer + 1
+        ));
+        layer += 1;
+    }
+    let output = format!("[v{layer}]");
     cmd.args(["-filter_complex", &graph, "-map", &output]);
     Ok((cmd, audios))
 }
@@ -627,98 +746,114 @@ impl Preview {
         &self.pixels[start..start + n]
     }
 }
-/// Bound decoding to two seconds, skipping layers outside the current interval.
+/// Playback always has at most two blocks resident in the editor. At 60 fps
+/// use a shorter block so enabling it doesn't double the size of the queue.
+#[derive(Clone, Copy)]
+pub enum View {
+    Frame,
+    Inspect,
+    Stream(u64),
+}
 pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, None, RATE)
+    project_preview(exe, format, clips, at, View::Stream(RATE), Grade::default())
 }
 pub fn still(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, Some(384), RATE)
+    project_preview(exe, format, clips, at, View::Frame, Grade::default())
 }
-/// Focus mode decodes a single 720p image on pause, never a full playback block.
 pub fn inspect_frame(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, Some(1280), RATE)
+    project_preview(exe, format, clips, at, View::Inspect, Grade::default())
 }
 pub fn reduced(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, None, 12)
+    project_preview(exe, format, clips, at, View::Stream(12), Grade::default())
 }
-fn decode(
+pub fn project_preview(
     exe: &Path,
     format: Export,
     clips: &[Clip],
     at: u64,
-    still_width: Option<u32>,
-    rate: u64,
+    view: View,
+    grade: Grade,
 ) -> io::Result<Preview> {
-    let still = still_width.is_some();
-    let duration = length(clips)
-        .saturating_sub(at)
-        .min(if still { 41 } else { 2000 });
-    if duration == 0 || clips.len() > MAX {
+    let (rate, long, limit, still) = match view {
+        View::Frame => (RATE, 384, 41, true),
+        View::Inspect => (RATE, 1280, 41, true),
+        View::Stream(rate @ (30 | 60)) => (rate, 480, 1000, false),
+        View::Stream(rate @ (12 | 24)) => (rate, 384, 2000, false),
+        _ => return Err(invalid()),
+    };
+    let duration = length(clips).saturating_sub(at).min(limit);
+    if duration == 0 || clips.len() > MAX || !grade.valid() {
         return Err(invalid());
     }
-    let long = still_width.unwrap_or(384);
     let short = long * 9 / 16;
     let (w, h) = if format.size().0 > format.size().1 {
         (long, short)
     } else {
         (short, long)
     };
-    let mut active = Vec::new();
-    for c in clips
-        .iter()
-        .filter(|c| c.at < at + duration && c.finish() > at)
-    {
-        if still && !c.video {
-            continue;
-        }
-        let mut layer = c.clone();
-        if still {
-            layer.audio = false;
-        }
-        layer.start += at.saturating_sub(c.at);
-        layer.at = c.at.saturating_sub(at);
-        layer.end = c.end.min(layer.start + duration - layer.at);
-        active.push(layer)
-    }
-    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, rate as u32, false)?;
-    let t = format!("{duration}ms");
-    cmd.args([
-        "-loglevel",
-        "quiet",
-        "-t",
-        &t,
-        "-pix_fmt",
-        "bgra",
-        "-threads",
-        "1",
-        "-f",
-        "rawvideo",
-        "pipe:1",
-    ]);
-    if audio > 0 {
+    let pass = Pass {
+        from: at,
+        duration,
+        fps: rate as u32,
+        burn: false,
+        grade,
+        still,
+        accel: true,
+    };
+    let decode = |pass: Pass| -> io::Result<Preview> {
+        let (mut cmd, audio) = compose(exe, format, clips, (w, h), pass)?;
+        let t = format!("{duration}ms");
         cmd.args([
-            "-map", "[out]", "-t", &t, "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:2",
+            "-loglevel",
+            "quiet",
+            "-t",
+            &t,
+            "-pix_fmt",
+            "bgra",
+            "-threads",
+            "1",
+            "-f",
+            "rawvideo",
+            "pipe:1",
         ]);
+        if audio > 0 {
+            cmd.args([
+                "-map", "[out]", "-t", &t, "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:2",
+            ]);
+        }
+        let out = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output()?;
+        let stride = (w * h * 4) as usize;
+        if !out.status.success()
+            || out.stdout.is_empty()
+            || out.stdout.len() % stride != 0
+            || out.stdout.len()
+                > stride
+                    * if still {
+                        1
+                    } else {
+                        (duration * rate).div_ceil(1000) as usize + 1
+                    }
+            || out.stderr.len() > 384000
+        {
+            return Err(invalid());
+        }
+        Ok(Preview {
+            rate,
+            at,
+            end: at + duration,
+            w,
+            h,
+            pixels: out.stdout,
+            pcm: out.stderr,
+        })
+    };
+    match decode(pass) {
+        Err(_) if !still && duration >= 500 => decode(Pass {
+            accel: false,
+            ..pass
+        }),
+        other => other,
     }
-    let out = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output()?;
-    let stride = (w * h * 4) as usize;
-    if !out.status.success()
-        || out.stdout.is_empty()
-        || out.stdout.len() % stride != 0
-        || out.stdout.len() > stride * if still { 1 } else { 49 }
-        || out.stderr.len() > 384000
-    {
-        return Err(invalid());
-    }
-    Ok(Preview {
-        rate,
-        at,
-        end: at + duration,
-        w,
-        h,
-        pixels: out.stdout,
-        pcm: out.stderr,
-    })
 }
 #[cfg(test)]
 mod tests {
@@ -730,6 +865,8 @@ mod tests {
             duration: 5000,
             track: None,
             angle: 0,
+            entry: Entry::Cut,
+            entry_ms: default_entry_ms(),
             curve: Curve::default(),
             at: 0,
             start: 0,

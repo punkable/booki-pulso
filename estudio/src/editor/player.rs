@@ -1,13 +1,17 @@
 use super::output::Output;
 use super::*;
-use booki_estudio::timeline::{Preview, length, preview};
+use booki_estudio::timeline::{Preview, View, length, project_preview};
 use std::{sync::Arc, time::Instant};
 
 #[derive(Default)]
 pub(super) struct Player {
     pub pos: u64,
     pub playing: bool,
-    reduced: bool,
+    rate: u64,
+    clock: Option<Arc<AtomicBool>>,
+    slow: u8,
+    measure: Option<(Instant, u64, u64)>,
+    pub measured: u64,
     drag_at: Option<Instant>,
     pub drag_dirty: bool,
     requested: Option<Instant>,
@@ -18,7 +22,63 @@ pub(super) struct Player {
     next: Option<Preview>,
     ticket: Option<Arc<()>>,
 }
+pub const TICK: u32 = WM_APP + 2;
+
 impl Player {
+    // A coalescing clock, active only during playback. A late GPU cannot
+    // accumulate a queue of stale frame messages behind input or paint.
+    fn run_clock(&mut self, hwnd: HWND, rate: u64) {
+        let sent = Arc::new(AtomicBool::new(false));
+        let ticket = Arc::downgrade(&sent);
+        self.clock = Some(sent);
+        let hwnd = hwnd as usize;
+        std::thread::spawn(move || {
+            let step = std::time::Duration::from_secs_f64(1. / rate as f64);
+            let mut next = Instant::now();
+            loop {
+                next += step;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+                let Some(flag) = ticket.upgrade() else { break };
+                if !flag.swap(true, Ordering::Relaxed)
+                    && unsafe { PostMessageW(hwnd as HWND, TICK, 0, 0) } == 0
+                {
+                    flag.store(false, Ordering::Relaxed);
+                }
+                if Instant::now().saturating_duration_since(next) > step {
+                    next = Instant::now();
+                }
+            }
+        });
+    }
+    pub fn received(&self) {
+        if let Some(clock) = &self.clock {
+            clock.store(false, Ordering::Relaxed);
+        }
+    }
+    pub fn frame_index(&self) -> Option<(u64, u64)> {
+        self.current
+            .as_ref()
+            .map(|v| (v.at, self.pos.saturating_sub(v.at) * v.rate / 1000))
+    }
+    pub fn presented(&mut self) {
+        if !self.playing || self.started.is_none() {
+            return;
+        }
+        let Some((at, frame)) = self.frame_index() else {
+            return;
+        };
+        let id = at * 1000 + frame;
+        let (since, total, prev) = self.measure.get_or_insert((Instant::now(), 0, u64::MAX));
+        if id != *prev {
+            *total += 1;
+            *prev = id;
+        }
+        if since.elapsed().as_secs() >= 1 {
+            self.measured = (*total as f64 / since.elapsed().as_secs_f64()).round() as u64;
+            *since = Instant::now();
+            *total = 0;
+        }
+    }
     #[cfg(test)]
     pub fn ready(&self) -> bool {
         self.pending.is_none() && self.current.is_some()
@@ -31,6 +91,9 @@ impl Player {
         self.silence();
         self.started = None;
         self.playing = false;
+        self.clock = None;
+        self.measure = None;
+        self.measured = 0;
         self.pending = None;
         self.ticket = None;
         unsafe {
@@ -54,11 +117,20 @@ impl Editor {
             pos.min(len - 1)
         };
         self.player.playing = play;
-        self.player.reduced = false;
+        self.player.slow = 0;
+        self.player.rate = if self.layout.preview == 0 {
+            self.notes.fps()
+        } else {
+            self.layout.preview
+        };
         self.request(self.player.pos);
         self.status = "Preparando vista previa…";
-        unsafe {
-            SetTimer(hwnd, 2, 33, None);
+        if play {
+            self.player.run_clock(hwnd, self.player.rate);
+        } else {
+            unsafe {
+                SetTimer(hwnd, 2, 16, None);
+            }
         }
     }
     // At most one in-flight preview and one latest transform. Slow devices
@@ -102,8 +174,10 @@ impl Editor {
         self.player.ticket = Some(owner);
         let playing = self.player.playing;
         self.player.requested = Some(Instant::now());
-        let reduced = self.player.reduced;
-        let focus = self.focus_view;
+        let rate = self.player.rate;
+        let grade = self.notes.grade;
+        let focus = self.focus_view
+            || (self.width >= 1440 && self.transform.is_none() && self.scrub.is_none());
         let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
         std::thread::spawn(move || {
             static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -111,15 +185,14 @@ impl Editor {
             if ticket.strong_count() == 0 {
                 return;
             }
-            let _ = tx.send(if playing && reduced {
-                booki_estudio::timeline::reduced(&exe, format, &clips, at)
-            } else if playing {
-                preview(&exe, format, &clips, at)
+            let mode = if playing {
+                View::Stream(rate)
             } else if focus {
-                booki_estudio::timeline::inspect_frame(&exe, format, &clips, at)
+                View::Inspect
             } else {
-                booki_estudio::timeline::still(&exe, format, &clips, at)
-            });
+                View::Frame
+            };
+            let _ = tx.send(project_preview(&exe, format, &clips, at, mode, grade));
         });
     }
     pub fn tick(&mut self, hwnd: HWND) {
@@ -129,11 +202,19 @@ impl Editor {
             match rx.try_recv() {
                 Ok(Ok(mut v)) => {
                     if p.playing
-                        && p.requested
-                            .take()
-                            .is_some_and(|t| t.elapsed().as_millis() > 1600)
+                        && self.layout.preview == 0
+                        && v.end - v.at >= 900
+                        && let Some(start) = p.requested.take()
                     {
-                        p.reduced = true;
+                        p.slow = if start.elapsed().as_millis() as u64 > (v.end - v.at) * 9 / 10 {
+                            p.slow + 1
+                        } else {
+                            0
+                        };
+                        if p.slow >= 2 {
+                            p.rate = if p.rate == 60 { 30 } else { 24 };
+                            p.slow = 0;
+                        }
                     }
                     if let Some(sound) = &p.sound {
                         sound.queue(std::mem::take(&mut v.pcm), v.end - v.at);
@@ -186,8 +267,8 @@ impl Editor {
             p.sound = Some(sound);
         }
         p.current = Some(chunk);
-        self.status = if p.reduced {
-            "Vista previa ligera   ·   12 fps   ·   La exportación conserva su calidad"
+        self.status = if self.layout.preview == 0 && p.rate < self.notes.fps() {
+            "Vista previa adaptada a la carga. La exportación conserva su cadencia."
         } else {
             "Reproduciendo    ·    Espacio para pausar"
         };

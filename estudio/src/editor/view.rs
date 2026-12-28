@@ -15,8 +15,11 @@ fn clock(ms: u64) -> String {
     )
 }
 impl Editor {
+    pub fn base_top(&self) -> i32 {
+        self.height * 3 / 5 + ((self.height - 800) / 3).clamp(0, 96)
+    }
     pub fn top(&self) -> i32 {
-        (self.height * 3 / 5 + self.layout.split).clamp(408, (self.height - 108).max(408))
+        (self.base_top() + self.layout.split).clamp(408, (self.height - 108).max(408))
     }
     pub(super) fn transport_bar(&self) -> RECT {
         if self.focus_view {
@@ -93,17 +96,7 @@ impl Editor {
             };
             c.center(rect(w / 2 - 170, 9, 340, 40), &mode, DIM, 14);
         }
-        if let Some(line) = self
-            .notes
-            .captions
-            .iter()
-            .find(|s| (s.at..s.end).contains(&self.player.pos))
-        {
-            let width = (line.text.chars().count() as i32 * 10 + 42).min(a * 5 / 6);
-            let r = rect(target.left + (a - width) / 2, target.bottom - 60, width, 38);
-            c.tint(r, 0, 6, 0.8);
-            c.center(r, &line.text, INK, -17);
-        }
+        self.subtitle(c, target);
         self.progress(c);
         c.text(
             rect(40, h - 55, 170, 40),
@@ -194,6 +187,22 @@ impl Editor {
         put(1, rect(147, b + 6, 36, 32), "", "\u{e7a7}");
         put(2, rect(187, b + 6, 36, 32), "", "\u{e7a6}");
         put(10, rect(229, b + 6, 36, 32), "", "\u{e71b}");
+        if w >= 1220 {
+            put(63, rect(w - 414, 10, 40, 34), "", "\u{e740}");
+        }
+        if w >= 1390 {
+            put(
+                64,
+                rect(w - 590, 10, 166, 34),
+                match self.layout.preview {
+                    60 => "Visor · 60 fps",
+                    30 => "Visor · 30 fps",
+                    24 => "Visor · 24 fps",
+                    _ => "Visor · Auto",
+                },
+                "\u{e7f4}",
+            );
+        }
         put(30, rect(w - 366, 10, 40, 34), "", "\u{e8ab}");
         put(31, rect(w - 322, 10, 38, 34), "", "\u{e777}");
         put(32, rect(274, b + 6, 89, 32), "Dividir", "\u{e8c6}");
@@ -218,6 +227,12 @@ impl Editor {
         put(11, rect(w - 234, b + 6, 34, 32), "", "\u{e738}");
         put(12, rect(w - 134, b + 6, 34, 32), "", "\u{e710}");
         put(13, rect(w - 92, b + 6, 76, 32), "Ajustar", "");
+        for (id, r) in self.inspector_boxes() {
+            put(id, r, "", "");
+        }
+        if self.text_panel || self.detail_only() {
+            return buttons;
+        }
         if let Some(clip) = self.clips.get(self.selected) {
             if clip.video {
                 put(
@@ -343,6 +358,25 @@ impl Editor {
             .enumerate()
             .map(move |(j, i)| (i, rect(m, 156 + j as i32 * 52, 180 + d, 48)))
     }
+    #[cfg(test)]
+    pub fn control_area(&self, id: usize) -> Option<RECT> {
+        if id >= 200 {
+            return self
+                .transcript_rows()
+                .find(|(i, _)| *i == id - 200)
+                .map(|a| a.1);
+        }
+        if id >= 100 {
+            return self
+                .media_cells()
+                .find(|(i, _)| *i == id - 100)
+                .map(|a| a.1);
+        }
+        self.controls()
+            .into_iter()
+            .find(|b| b.id == id)
+            .map(|b| b.area)
+    }
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
         if self.text_panel {
             if let Some((i, _)) = self.transcript_rows().find(|(_, r)| inside(*r, x, y)) {
@@ -385,7 +419,17 @@ impl Editor {
         };
         let tone = if self.pending_save { GOLD } else { MINT };
         c.block(rect(608, 23, 7, 7), tone, 4);
-        c.text(rect(624, 10, w - 994, 34), &auto, DIM, 12);
+        c.text(rect(624, 10, (w - 994).min(130), 34), &auto, DIM, 12);
+        if w >= 1580 {
+            let text = if self.player.playing && self.player.measured > 0 {
+                format!("{} fps visibles", self.player.measured)
+            } else if self.software {
+                "Direct2D · CPU".into()
+            } else {
+                "Direct2D · GPU".into()
+            };
+            c.center(rect(w - 748, 10, 152, 34), &text, DIM, 13);
+        }
         for area in [
             rect(10, 62, 206 + d, b - 67),
             rect(224 + d, 62, w - 448 - 2 * d, b - 67),
@@ -459,7 +503,7 @@ impl Editor {
                     rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
                 };
                 if clip.video {
-                    c.image(r, &clip.poster, 96, 54);
+                    c.image(r, &clip.poster, 192, 108);
                 } else if !clip.peaks.is_empty() {
                     let width = (r.right - r.left) as usize;
                     for n in (0..width).step_by(3) {
@@ -552,89 +596,82 @@ impl Editor {
             DIM,
             14,
         );
-        if let Some(sub) = self
-            .notes
-            .captions
-            .iter()
-            .find(|s| (s.at..s.end).contains(&self.player.pos))
-        {
-            let width = (sub.text.chars().count() as i32 * 9 + 30).min(avail.0 * 2 / 3);
-            let caption = rect((w - width) / 2, screen.bottom - 36, width, 28);
-            c.tint(caption, 0, 5, 0.76);
-            c.center(caption, &sub.text, INK, -15);
-        }
-        self.outline(c);
-        let section = match self.clips.get(self.selected) {
-            Some(t) if t.video => "Vídeo",
-            Some(_) => "Audio",
-            None => "Inspector",
-        };
-        c.text(rect(x, 75, 100 + d, 32), section, INK, -16);
-        c.block(rect(x, 110, 180 + d, 1), CARD, 0);
-        if let Some(clip) = self.clips.get(self.selected) {
-            if self.animation && clip.video {
-                let k = clip.key(self.notes.time(self.notes.frame(self.player.pos)));
-                if self.graph_open {
-                    self.draw_curve(c, clip);
+        self.subtitle(c, screen);
+        if !self.text_panel && !self.detail_only() {
+            self.outline(c);
+            let section = match self.clips.get(self.selected) {
+                Some(t) if t.video => "Vídeo",
+                Some(_) => "Audio",
+                None => "Inspector",
+            };
+            c.text(rect(x, 75, 100 + d, 32), section, INK, -16);
+            c.block(rect(x, 110, 180 + d, 1), CARD, 0);
+            if let Some(clip) = self.clips.get(self.selected) {
+                if self.animation && clip.video {
+                    let k = clip.key(self.notes.time(self.notes.frame(self.player.pos)));
+                    if self.graph_open {
+                        self.draw_curve(c, clip);
+                    } else {
+                        for (j, (name, v)) in [
+                            ("Escala", k.zoom),
+                            ("Pos. X", k.x),
+                            ("Pos. Y", k.y),
+                            ("Opacidad", k.alpha),
+                        ]
+                        .iter()
+                        .enumerate()
+                        {
+                            c.block(rect(x + 63 + d, 154 + j as i32 * 33, 54, 27), BG, 6);
+                            c.text(rect(x, 154 + j as i32 * 33, 62, 27), name, DIM, 13);
+                            c.center(
+                                rect(x + 63 + d, 154 + j as i32 * 33, 56, 27),
+                                &format!("{v} %"),
+                                GOLD,
+                                -14,
+                            );
+                        }
+                    }
                 } else {
-                    for (j, (name, v)) in [
-                        ("Escala", k.zoom),
-                        ("Pos. X", k.x),
-                        ("Pos. Y", k.y),
-                        ("Opacidad", k.alpha),
-                    ]
-                    .iter()
-                    .enumerate()
-                    {
-                        c.block(rect(x + 63 + d, 154 + j as i32 * 33, 54, 27), BG, 6);
-                        c.text(rect(x, 154 + j as i32 * 33, 62, 27), name, DIM, 13);
+                    c.text(rect(x, 111, 180 + d, 27), &clip.name(), DIM, 14);
+                    if clip.audio {
+                        c.icon(rect(x, 140, 19, 27), "\u{e767}", MINT, 14);
+                        c.text(rect(x + 25, 140, 150, 27), "Volumen", INK, -14);
+                        let bar = 180 + d;
+                        c.block(rect(x, 205, bar, 3), LINE, 2);
+                        c.block(rect(x, 205, bar * clip.gain as i32 / 200, 3), MINT, 2);
+                        c.block(
+                            rect(x + bar * clip.gain as i32 / 200 - 5, 201, 11, 11),
+                            MINT,
+                            6,
+                        );
                         c.center(
-                            rect(x + 63 + d, 154 + j as i32 * 33, 56, 27),
-                            &format!("{v} %"),
-                            GOLD,
-                            -14,
+                            rect(x + 35, 172, 110 + d, 30),
+                            &format!("{} %", clip.gain),
+                            MINT,
+                            -17,
+                        );
+                    } else {
+                        c.text(rect(x, 142, 180, 27), "Composición", INK, -14);
+                        c.block(rect(x, 216, 180 + d, 1), CARD, 0);
+                        c.text(
+                            rect(x, 222, 180, 32),
+                            &format!("Inicio   {}", clock(clip.at)),
+                            DIM,
+                            14,
+                        );
+                        c.text(
+                            rect(x, 252, 180, 32),
+                            &format!("Final    {}", clock(clip.finish())),
+                            DIM,
+                            14,
                         );
                     }
                 }
             } else {
-                c.text(rect(x, 111, 180 + d, 27), &clip.name(), DIM, 14);
-                if clip.audio {
-                    c.icon(rect(x, 140, 19, 27), "\u{e767}", MINT, 14);
-                    c.text(rect(x + 25, 140, 150, 27), "Volumen", INK, -14);
-                    let bar = 180 + d;
-                    c.block(rect(x, 205, bar, 3), LINE, 2);
-                    c.block(rect(x, 205, bar * clip.gain as i32 / 200, 3), MINT, 2);
-                    c.block(
-                        rect(x + bar * clip.gain as i32 / 200 - 5, 201, 11, 11),
-                        MINT,
-                        6,
-                    );
-                    c.center(
-                        rect(x + 35, 172, 110 + d, 30),
-                        &format!("{} %", clip.gain),
-                        MINT,
-                        -17,
-                    );
-                } else {
-                    c.text(rect(x, 142, 180, 27), "Composición", INK, -14);
-                    c.block(rect(x, 216, 180 + d, 1), CARD, 0);
-                    c.text(
-                        rect(x, 222, 180, 32),
-                        &format!("Inicio   {}", clock(clip.at)),
-                        DIM,
-                        14,
-                    );
-                    c.text(
-                        rect(x, 252, 180, 32),
-                        &format!("Final    {}", clock(clip.finish())),
-                        DIM,
-                        14,
-                    );
-                }
+                c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
             }
-        } else {
-            c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
         }
+        self.inspect(c);
         c.block(rect(w / 2 - 26, b - 4, 52, 3), LINE, 1);
         c.surface(rect(10, b + 1, w - 20, h - b - 30), PANEL, 0x34312e, 12);
         c.block(rect(11, b + 45, w - 22, h - b - 86), 0x191715, 0);
@@ -677,6 +714,9 @@ impl Editor {
                 label,
                 glyph,
             } = button;
+            if (65..=89).contains(&id) {
+                continue;
+            }
             let disabled = matches!(id, 1) && self.undo.is_empty()
                 || id == 2 && self.redo.is_empty()
                 || matches!(id, 3 | 5 | 6 | 8 | 9 |26|32..=37|55..=57) && self.clips.is_empty()
@@ -885,10 +925,15 @@ impl Editor {
                     }
                 }
             }
+            if clip.video && clip.entry != booki_estudio::cinema::Entry::Cut && n > 32 {
+                let dx = (self.px(clip.at + clip.entry_ms) - a).clamp(4, n - 4);
+                c.tint(rect(a + 2, y + 3, dx, ROW - 13), GOLD, 5, 0.16);
+                c.line((a + 3, y + ROW - 13), (a + dx, y + 5), GOLD, 1.6);
+            }
             let poster =
                 !film && clip.video && !clip.audio && end - left > 178 && !clip.poster.is_empty();
             if poster {
-                c.image(rect(left + 10, y + 7, 80, 45), &clip.poster, 96, 54);
+                c.image(rect(left + 10, y + 7, 80, 45), &clip.poster, 192, 108);
             }
             let off = if poster { 101 } else { 13 };
             if !film && end > left + off + 16 {
@@ -1025,6 +1070,18 @@ impl Editor {
             Some(57) => "Recortar el final desde el cursor   ·   Ctrl + E",
             Some(58) => "Clave anterior",
             Some(59) => "Clave siguiente",
+            Some(65) => "Configura la entrada del fragmento seleccionado",
+            Some(66..=69) => "Estilo de todos los subtítulos del proyecto",
+            Some(70..=73) => "Ajustar el tamaño o la altura del texto",
+            Some(74..=77) => "Textura de luminancia aplicada al vídeo antes de los subtítulos",
+            Some(78..=81) => {
+                "Entrada de la capa. Al disolver o deslizar se conserva el último fotograma anterior."
+            }
+            Some(82..=85) => "Duración de la entrada, limitada a la longitud del fragmento",
+            Some(63) => "Pantalla completa    ·    F11",
+            Some(64) => {
+                "Cambiar la cadencia del visor. Auto sigue el proyecto y se adapta a la carga."
+            }
             Some(61) => "Ampliar el visor    ·    F",
             Some(62) => "Ir a este punto del vídeo",
             Some(60) => "Arrastra para acercarte hasta un fotograma por miniatura",
@@ -1070,14 +1127,14 @@ impl Editor {
             Some(21) => "Subir el volumen un 5 %",
             _ => media_tip.as_deref().unwrap_or(self.status),
         };
-        if let Some(id @ (1 | 2 | 8..=12 | 17 | 30 | 31 | 36..=38 | 55..=59 | 61)) = self.hover
+        if let Some(id @ (1 | 2 | 8..=12 | 17 | 30 | 31 | 36..=38 | 55..=59 | 61 | 63)) = self.hover
             && let Some(button) = self.controls().iter().find(|button| button.id == id)
         {
             let r = button.area;
             let short = tip.split("   ").next().unwrap_or(tip);
             let width = (short.chars().count() as i32 * 7 + 26).min(w - 40);
             let center = ((r.left + r.right) / 2 - width / 2).clamp(12, w - width - 12);
-            let y = if r.top < 100 {
+            let y = if r.top < 100 || matches!(id, 8 | 9) {
                 r.bottom + 5
             } else {
                 r.top - 34

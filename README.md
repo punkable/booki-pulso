@@ -124,7 +124,19 @@ Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y op
 Arrastra los separadores o intercambia los paneles laterales en la barra superior. La distribución se recuerda en el archivo local de Estudio `workspace.json` y se puede restaurar sin modificar el proyecto.
 
 
-La reproducción usa una vista previa a 24 fps y puede pasar a 12 fps en equipos con decodificación lenta. Al pausar en el visor ampliado, Estudio solicita un único fotograma de 1280 × 720 o 720 × 1280, según la orientación. La exportación conserva la resolución y los fps del proyecto.
+### Pantalla y reproducción
+
+Estudio se abre maximizado. F11 ocupa el monitor actual y vuelve a la ventana anterior. F amplía solo el visor. El espacio de trabajo ajusta los paneles y el tamaño de la interfaz al monitor. En la barra superior de los espacios amplios, pulsa **Visor** para alternar entre Auto, 60, 30 y 24 fps. Es una preferencia local. Auto empieza a la cadencia del proyecto y reduce la carga tras dos bloques de decodificación lenta. El contador de imágenes distintas presentadas se mide en la ventana y puede ser inferior al objetivo.
+
+Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. A 60 fps se prepara un bloque de un segundo y se adelanta el siguiente. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
+
+### Tomas y acabado
+
+En **Tomas**, escribe para buscar por nombre, fecha o número. Alterna entre orden por fecha y por nombre. Elige con las flechas y confirma con Intro o con **Añadir al montaje**. La biblioteca mantiene las miniaturas recientes en memoria mientras está abierta.
+
+Selecciona un fragmento de vídeo para elegir su entrada. En una ventana estrecha, abre **Entrada**. El fundido parte de negro. Al disolver o deslizar sobre un corte contiguo se mantiene el último fotograma del clip anterior. La duración elegida se limita al fragmento. El audio conserva su posición. Pulsa **Ver desde el corte** para revisar la unión.
+
+En **Texto**, ajusta la tipografía, el tamaño y la altura de los subtítulos. Activa **Incluir en MP4** para incrustarlos. El SRT conserva texto y tiempos. La textura de grano afecta a la imagen completa antes de aplicar los subtítulos y funciona también sin texto. El proyecto guarda estos ajustes. Para volver a versiones anteriores del editor conserva aparte el archivo original.
 
 ### Editar desde el visor
 

@@ -42,6 +42,8 @@ use booki_estudio::{
     timeline::{length, load_document, save_document},
 };
 const ROW: i32 = 66;
+mod inspector;
+mod monitor;
 mod native;
 use native::*;
 mod view;
@@ -141,6 +143,8 @@ struct Revision {
 }
 struct Editor {
     renderer: Option<Renderer>,
+    density: f32,
+    restore: Option<WINDOWPLACEMENT>,
     software: bool,
     exe: PathBuf,
     format: Export,
@@ -155,6 +159,7 @@ struct Editor {
     media_scroll: usize,
     caption_scroll: usize,
     text_panel: bool,
+    effects: bool,
     focus_view: bool,
     zoom_drag: Option<u64>,
     scroll: usize,
@@ -164,6 +169,7 @@ struct Editor {
     zoom: u64,
     snap: bool,
     library: Option<library::Library>,
+    library_dir: Option<PathBuf>,
     layout: layout::Layout,
     resizing: u8,
     scrub: Option<u64>,
@@ -394,6 +400,27 @@ impl Editor {
             return;
         }
         match id {
+            65..=89 => {
+                self.adjust(hwnd, id);
+                return;
+            }
+            63 => {
+                self.fullscreen(hwnd);
+                return;
+            }
+            64 => {
+                self.layout.preview = match self.layout.preview {
+                    0 => 60,
+                    60 => 30,
+                    30 => 24,
+                    _ => 0,
+                };
+                self.save_layout();
+                if self.player.playing {
+                    self.seek(hwnd, self.player.pos, true);
+                }
+                return;
+            }
             61 => {
                 self.focus_view = !self.focus_view;
                 if self.focus_view && !self.player.playing && !self.clips.is_empty() {
@@ -466,7 +493,11 @@ impl Editor {
                 self.seek(hwnd, self.notes.time(index), false);
             }
             16 => {
-                self.library = Some(library::Library::start(hwnd, self.exe.clone(), 0));
+                self.library = Some(library::Library::start(
+                    hwnd,
+                    self.exe.clone(),
+                    self.library_dir.clone(),
+                ));
             }
             14 => {
                 let paths = storage::projects();
@@ -693,7 +724,9 @@ impl Editor {
                 return;
             }
             let (_, panel, delta) = self.columns();
-            if inside(rect(panel, 201, 180 + delta, 11), x, y)
+            if !self.text_panel
+                && !self.detail_only()
+                && inside(rect(panel, 201, 180 + delta, 11), x, y)
                 && let Some(clip) = self.clips.get(self.selected)
                 && clip.audio
                 && !(clip.video && self.animation)
@@ -718,7 +751,10 @@ impl Editor {
                 self.action(hwnd, id);
                 return;
             }
-            if self.grab_curve(hwnd, x, y) || self.grab(hwnd, x, y) {
+            if !self.text_panel
+                && !self.detail_only()
+                && (self.grab_curve(hwnd, x, y) || self.grab(hwnd, x, y))
+            {
                 return;
             }
             if (62..top - 83).contains(&y)
@@ -988,8 +1024,9 @@ impl Editor {
             BeginPaint(hwnd, &mut ps);
             let mut r = RECT::default();
             GetClientRect(hwnd, &mut r);
-            self.width = r.right;
-            self.height = r.bottom;
+            self.density = monitor::scale(r.right, r.bottom, GetDpiForWindow(hwnd));
+            self.width = self.logical(r.right);
+            self.height = self.logical(r.bottom);
             self.zoom = self.zoom.min(self.max_zoom());
             if r.right > 0 && r.bottom > 0 {
                 let mut last = None;
@@ -1000,11 +1037,12 @@ impl Editor {
                         .map(Ok)
                         .unwrap_or_else(|| Renderer::new(hwnd, self.software))
                         .and_then(|mut renderer| {
-                            renderer.paint(self.width, self.height, |c| self.draw(c))?;
+                            renderer.scaled(r.right, r.bottom, self.density, |c| self.draw(c))?;
                             Ok(renderer)
                         });
                     match result {
                         Ok(renderer) => {
+                            self.player.presented();
                             self.renderer = Some(renderer);
                             last = None;
                             break;
@@ -1053,9 +1091,32 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
 }
 fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+    let (x, y) = if msg == WM_MOUSEWHEEL {
+        (x, y)
+    } else {
+        (ui.logical(x), ui.logical(y))
+    };
     match msg {
+        WM_DPICHANGED if l != 0 && ui.restore.is_none() => {
+            unsafe {
+                let r = *(l as *const RECT);
+                SetWindowPos(
+                    hwnd,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+            ui.schedule(hwnd);
+        }
         WM_GETMINMAXINFO if l != 0 => {
             unsafe {
+                if cfg!(test) && ui.restore.is_some() {
+                    (*(l as *mut MINMAXINFO)).ptMaxTrackSize = POINT { x: 4096, y: 2160 };
+                }
                 (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 1120, y: 635 };
             }
             return true;
@@ -1097,12 +1158,16 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             }
         }
         WM_LBUTTONDOWN if ui.library.is_some() => ui.browse(hwnd, x, y),
-        WM_KEYDOWN | WM_MOUSEWHEEL | WM_RBUTTONUP if ui.library.is_some() => {
-            if msg == WM_KEYDOWN && w == 27 {
-                ui.close_library(hwnd);
+        WM_KEYDOWN if ui.library.is_some() => ui.library_key(hwnd, w),
+        WM_MOUSEWHEEL if ui.library.is_some() => {
+            ui.library_key(hwnd, if (w >> 16) as i16 > 0 { 33 } else { 34 })
+        }
+        WM_CHAR if ui.library.is_some() => {
+            if let (Some(lib), Some(ch)) = (&mut ui.library, char::from_u32(w as u32)) {
+                lib.input(hwnd, ch);
             }
         }
-
+        WM_RBUTTONUP if ui.library.is_some() => return true,
         WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL if ui.zoom_drag.is_some() => return true,
         WM_KEYDOWN
             if w == 70
@@ -1113,6 +1178,12 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 && unsafe { GetKeyState(17) } >= 0 =>
         {
             ui.action(hwnd, 61)
+        }
+        WM_KEYDOWN if w == 122 && l & (1 << 30) == 0 => ui.action(hwnd, 63),
+        WM_KEYDOWN
+            if w == 27 && !ui.focus_view && ui.restore.is_some() && ui.zoom_drag.is_none() =>
+        {
+            ui.action(hwnd, 63)
         }
         WM_KEYDOWN if ui.focus_view && w == 27 => ui.action(hwnd, 61),
         WM_KEYDOWN if ui.focus_view && !matches!(w, 32 | 37 | 39) => return true,
@@ -1200,9 +1271,10 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             ui.seek(hwnd, ui.player.pos, false);
         }
         WM_MOUSEMOVE if ui.resizing == 1 => {
-            ui.layout.split = (y + 82).clamp(370, (ui.height - 108).max(370)) - ui.height * 3 / 5;
+            ui.layout.split = (y + 82).clamp(370, (ui.height - 108).max(370)) - ui.base_top();
         }
         WM_MOUSEMOVE if ui.resizing > 1 => {
+            ui.layout.manual_width = true;
             ui.layout.side = (if ui.resizing == 2 {
                 x - 220
             } else {
@@ -1214,6 +1286,8 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             let next = ui.hit(x, y);
             let (_, panel, d) = ui.columns();
             if ui.animation
+                && !ui.text_panel
+                && !ui.detail_only()
                 && !ui.graph_open
                 && (panel + 63 + d..panel + 117 + d).contains(&x)
                 && (154..282).contains(&y)
@@ -1263,6 +1337,8 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             let mut pt = POINT { x, y };
             unsafe {
                 ScreenToClient(hwnd, &mut pt);
+                pt.x = ui.logical(pt.x);
+                pt.y = ui.logical(pt.y);
             }
             let (m, _, d) = ui.columns();
             let media = (m..m + 180 + d).contains(&pt.x) && pt.y < ui.top() - 80;
@@ -1326,9 +1402,11 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         ),
         WM_TIMER if w == 4 => ui.frames(hwnd),
         WM_KEYDOWN if w == 32 && l & (1 << 30) == 0 => ui.action(hwnd, 6),
-        WM_TIMER if w == 2 => {
+        player::TICK if !ui.player.playing => return true,
+        player::TICK | WM_TIMER if msg == player::TICK || w == 2 => {
+            ui.player.received();
             let before = (
-                ui.player.pos,
+                ui.player.frame_index(),
                 ui.player.playing,
                 ui.status,
                 ui.player.current.is_some(),
@@ -1337,7 +1415,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             if ui.transform.is_none()
                 && before
                     == (
-                        ui.player.pos,
+                        ui.player.frame_index(),
                         ui.player.playing,
                         ui.status,
                         ui.player.current.is_some(),
@@ -1378,6 +1456,8 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
 fn new_editor(exe: PathBuf, format: Export) -> Editor {
     Editor {
         renderer: None,
+        density: 1.,
+        restore: None,
         software: false,
         exe,
         format,
@@ -1391,6 +1471,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         media_scroll: 0,
         caption_scroll: 0,
         text_panel: false,
+        effects: false,
         focus_view: false,
         zoom_drag: None,
         scroll: 0,
@@ -1401,6 +1482,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         zoom: 1,
         snap: true,
         library: None,
+        library_dir: std::env::var_os("PULSO_LIBRARY").map(PathBuf::from),
         layout: layout::Layout::load(),
         resizing: 0,
         scrub: None,
@@ -1430,7 +1512,7 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
     let editor = new_editor(exe, format);
     APP.with(|state| *state.borrow_mut() = Some(editor));
     unsafe {
-        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let instance = GetModuleHandleW(null());
         let kind = WNDCLASSW {
             lpfnWndProc: Some(window),
@@ -1447,7 +1529,7 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
             0,
             class.as_ptr(),
             wide("Pulso   /   Estudio").as_ptr(),
-            WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+            WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_MAXIMIZE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
             1280,
@@ -1558,7 +1640,7 @@ mod pictures {
         let dir = booki_media::folder(&std::env::temp_dir(), "montaje").unwrap();
         let video = dir.join("Ruta del sol.mp4");
         let raw = dir.join("frame.bgra");
-        std::fs::write(&raw, landscape(640, 360)).unwrap();
+        std::fs::write(&raw, landscape(1280, 720)).unwrap();
         assert!(
             std::process::Command::new(&exe)
                 .args([
@@ -1571,9 +1653,9 @@ mod pictures {
                     "-pix_fmt",
                     "bgra",
                     "-s",
-                    "640x360",
+                    "1280x720",
                     "-r",
-                    "30",
+                    "60",
                     "-i",
                     raw.to_str().unwrap(),
                     "-f",
@@ -1581,7 +1663,7 @@ mod pictures {
                     "-i",
                     "sine=duration=8:frequency=440",
                     "-vf",
-                    "scale=704:396,crop=640:360:30+28*sin(t):18,format=yuv420p",
+                    "scale=1408:792,crop=1280:720:60+56*sin(t):36,format=yuv420p",
                     "-t",
                     "8",
                     "-af",
@@ -1661,9 +1743,30 @@ mod pictures {
         strips(&mut ui);
         screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
         ui.clips = original;
-        ui.library = Some(library::Library::fixture(&ui.exe, &video));
-        screenshot("library.png", ui.width, ui.height, |dc| ui.draw(dc));
-        ui.close_library(hwnd);
+        let session = dir.join("Ensayo 2026-04-10");
+        std::fs::create_dir(&session).unwrap();
+        for i in 1..=6 {
+            let name = if i <= 3 { "Ruta del sol" } else { "Horizonte" };
+            let filter = [
+                "scale=480:270",
+                "hflip,hue=h=-30,scale=480:270",
+                "crop=704:396,hue=h=22,scale=480:270",
+                "hue=s=0,scale=480:270",
+                "hflip,crop=640:360,hue=h=-65,scale=480:270",
+                "hue=h=35,scale=480:270",
+            ][i - 1];
+            assert!(
+                std::process::Command::new(&ui.exe)
+                    .args(["-v", "error", "-i"])
+                    .arg(&video)
+                    .args(["-vf", filter, "-t", &i.to_string(), "-r", "24", "-an"])
+                    .arg(session.join(format!("{name} · 2026-04-10 17-0{i} · Toma {i:03}.mp4")))
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
+        ui.library_dir = Some(dir.clone());
         ui.down(hwnd, ui.width - 180, 183, false);
         assert_eq!(ui.clips[1].gain, 75);
         ui.down(hwnd, ui.width - 38, 183, false);

@@ -8,6 +8,10 @@ pub(super) struct Layout {
     pub swapped: bool,
     #[serde(default)]
     pub list: bool,
+    #[serde(default)]
+    pub preview: u64,
+    #[serde(default)]
+    pub manual_width: bool,
 }
 impl Layout {
     fn file() -> Option<PathBuf> {
@@ -22,6 +26,9 @@ impl Layout {
             serde_json::from_slice::<Self>(&std::fs::read(file).ok()?).ok()
         };
         let mut layout = get().unwrap_or_default();
+        if !matches!(layout.preview, 0 | 24 | 30 | 60) {
+            layout.preview = 0;
+        }
         layout.split = layout.split.clamp(-2000, 2000);
         layout.side = layout.side.clamp(0, 300);
         layout
@@ -41,7 +48,12 @@ impl Layout {
 }
 impl Editor {
     pub fn side(&self) -> i32 {
-        self.layout.side.min(((self.width - 940) / 2).max(0))
+        let base = if self.layout.manual_width || self.layout.side > 0 {
+            self.layout.side
+        } else {
+            ((self.width - 1340) * 2 / 7).clamp(0, 230)
+        };
+        base.min(((self.width - 940) / 2).max(0))
     }
     pub fn columns(&self) -> (i32, i32, i32) {
         let delta = self.side();

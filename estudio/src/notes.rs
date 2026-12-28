@@ -4,6 +4,7 @@ use std::{fs, io, path::Path};
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notes {
+    pub grade: crate::cinema::Grade,
     pub sixty: bool,
     pub burn: bool,
     pub marks: Vec<u64>,
@@ -52,7 +53,8 @@ impl Notes {
         index * 1000 / self.fps()
     }
     pub fn valid(&self) -> bool {
-        self.marks.len() <= 512
+        self.grade.valid()
+            && self.marks.len() <= 512
             && self.marks.iter().all(|m| *m <= 172800000)
             && self.captions.len() <= 2000
             && self.captions.iter().all(|c| {

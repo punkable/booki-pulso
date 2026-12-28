@@ -71,6 +71,7 @@ impl Clip {
         let (mut left, mut right) = (self.clone(), self.clone());
         left.end = self.start + pos - self.at;
         right.start = left.end;
+        right.entry = Entry::Cut;
         right.at = pos;
         Some((left, right))
     }
@@ -115,7 +116,8 @@ impl Clip {
         true
     }
     pub(super) fn valid_keys(&self) -> bool {
-        self.curve.handles().0 <= 100
+        (100..=2000).contains(&self.entry_ms)
+            && self.curve.handles().0 <= 100
             && self.curve.handles().1 <= 100
             && (-180..=180).contains(&self.angle)
             && self.track.is_none_or(|v| usize::from(v) < MAX)
@@ -261,6 +263,9 @@ pub fn ripple(clips: &[Clip], a: u64, b: u64) -> Option<Vec<Clip>> {
         }
         if end > b && end - b >= MIN {
             let mut right = clip.clone();
+            if clip.at < b {
+                right.entry = Entry::Cut;
+            }
             right.start += b.saturating_sub(clip.at);
             right.at = clip.at.max(b) - (b - a);
             next.push(right);

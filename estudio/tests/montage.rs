@@ -82,12 +82,48 @@ fn synthetic_montage() {
     });
     assert_eq!(animated.key(500).alpha, 80);
     let format = Export::vertical(Resolution::FullHd);
+    use booki_estudio::{
+        cinema::{Entry, Grade},
+        timeline::{View, project_preview},
+    };
+    let sixty = project_preview(
+        &exe,
+        format,
+        std::slice::from_ref(&base),
+        0,
+        View::Stream(60),
+        Grade::default(),
+    )
+    .unwrap();
+    assert_eq!(sixty.rate, 60);
+    assert_eq!(sixty.pixels.len(), 480 * 270 * 4 * 60);
+    assert_eq!(sixty.pcm.len(), 192000);
+    let (mut left, mut right) = base.split(1000).unwrap();
+    left.track = Some(0);
+    right.track = Some(0);
+    for entry in [Entry::Fade, Entry::Dissolve, Entry::Slide] {
+        right.entry = entry;
+        let pair = [left.clone(), right.clone()];
+        let chunk =
+            project_preview(&exe, format, &pair, 500, View::Stream(60), Grade::default()).unwrap();
+        let shot =
+            project_preview(&exe, format, &pair, 1180, View::Frame, Grade::default()).unwrap();
+        assert_eq!(shot.pixels.len(), 384 * 216 * 4);
+        assert_eq!(chunk.pcm.len(), 192000);
+        assert_ne!(chunk.frame(900), chunk.frame(1220));
+    }
+    assert_eq!(right.split(1500).unwrap().1.entry, Entry::Cut);
     let mut layer = animated.drag(Handle::Right, -1000);
     layer.angle = 12;
     layer.curve = booki_estudio::timeline::Curve::Bezier(0, 100);
     assert_eq!(layer.key(250).alpha, 94);
     let document = dir.join("keys.pulso");
     let notes = booki_estudio::notes::Notes {
+        grade: booki_estudio::cinema::Grade {
+            face: booki_estudio::cinema::Type::Editorial,
+            grain: 8,
+            ..Default::default()
+        },
         marks: vec![100],
         sixty: true,
         burn: true,

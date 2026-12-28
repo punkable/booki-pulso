@@ -33,13 +33,16 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $options = ffmpeg -hide_banner -h filter=gfxcapture 2>&1 | Out-String
           Write-Output "Window backend options: hwnd=$($options.Contains('hwnd')) duplication=$($options.Contains('dup_frames')) aspect=$($options.Contains('scale_aspect'))"
-          foreach ($name in 'pulso','estudio','vertical','detalle','library','curves','playing','split','inspector','motion','text','zoom','audio','format','layout') {
-            $file = Join-Path ([IO.Path]::GetTempPath()) "$name.png"
-            $png = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-            for ($i = 0; $i -lt $png.Length; $i += 6000) {
-              Write-Output "RENDER-$name-$($png.Substring($i,[Math]::Min(6000,$png.Length-$i)))"
-            }
+          New-Item -ItemType Directory -Path captures
+          foreach ($name in 'library','qhd-text','qhd-transition','qhd-inspector','qhd-curve','qhd-play','qhd-focus','layout','audio','zoom','pulso') {
+            Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) "$name.png") -Destination captures -ErrorAction Stop
           }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: estudio-window-tests
+          retention-days: 3
+          path: captures/*.png
+          if-no-files-found: error
       - uses: actions/upload-artifact@v7
         with:
           name: booki-media-x64-test

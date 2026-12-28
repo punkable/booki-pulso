@@ -176,12 +176,23 @@ impl Renderer {
             Ok(())
         }
     }
+    #[cfg(test)]
     pub fn paint(&mut self, w: i32, h: i32, draw: impl FnOnce(Canvas)) -> Result<()> {
+        self.scaled(w, h, 1., draw)
+    }
+    pub fn scaled(
+        &mut self,
+        w: i32,
+        h: i32,
+        density: f32,
+        draw: impl FnOnce(Canvas),
+    ) -> Result<()> {
         if w <= 0 || h <= 0 {
             return Ok(());
         }
         self.resize(w as _, h as _)?;
         unsafe {
+            self.on.SetDpi(96. * density, 96. * density);
             self.on.BeginDraw();
             draw(Canvas(self));
             self.on.EndDraw(None, None)?;

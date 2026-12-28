@@ -224,3 +224,48 @@ impl Canvas<'_> {
         }
     }
 }
+
+impl Canvas<'_> {
+    pub fn subtitle(self, r: RECT, s: &str, face: booki_estudio::cinema::Type, em: i32) {
+        let Ok(layout) = self
+            .0
+            .fonts
+            .subtitle(s, face, em, r.right - r.left, r.bottom - r.top)
+        else {
+            return;
+        };
+        unsafe {
+            if face == booki_estudio::cinema::Type::Contrast {
+                let mut m = DWRITE_TEXT_METRICS::default();
+                if layout.GetMetrics(&mut m).is_ok() {
+                    self.tint(
+                        rect(
+                            r.left + m.left as i32 - 7,
+                            r.top + m.top as i32 - 4,
+                            m.width as i32 + 14,
+                            m.height as i32 + 8,
+                        ),
+                        0,
+                        4,
+                        0.84,
+                    );
+                }
+            }
+            let edge = (em as f32 / 25.).max(0.75);
+            for (dx, dy) in [(-1., 0.), (1., 0.), (0., -1.), (0., 1.), (0., 2.)] {
+                self.0.on.DrawTextLayout(
+                    pt(r.left as f32 + dx * edge, r.top as f32 + dy * edge),
+                    &layout,
+                    self.color(0, 0.5),
+                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                );
+            }
+            self.0.on.DrawTextLayout(
+                pt(r.left as f32, r.top as f32),
+                &layout,
+                self.color(face.ink(), 1.),
+                D2D1_DRAW_TEXT_OPTIONS_CLIP,
+            );
+        }
+    }
+}

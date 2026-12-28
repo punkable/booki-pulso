@@ -143,3 +143,54 @@ impl Fonts {
         }
     }
 }
+
+impl Fonts {
+    pub fn subtitle(
+        &self,
+        s: &str,
+        face: booki_estudio::cinema::Type,
+        em: i32,
+        w: i32,
+        h: i32,
+    ) -> Result<IDWriteTextLayout> {
+        use booki_estudio::cinema::Type;
+        // A disjoint key range keeps caption typography out of the interface styles.
+        let key = (s.to_owned(), 1000 + (face as i32) * 512 + em, w, h, true);
+        let mut labels = self.labels.borrow_mut();
+        if let Some(l) = labels.get(&key) {
+            return Ok(l.clone());
+        }
+        let serif = face == Type::Editorial;
+        unsafe {
+            let f = self.factory.CreateTextFormat(
+                &HSTRING::from(face.family()),
+                None,
+                if serif {
+                    DWRITE_FONT_WEIGHT_NORMAL
+                } else {
+                    DWRITE_FONT_WEIGHT_BOLD
+                },
+                if serif {
+                    DWRITE_FONT_STYLE_ITALIC
+                } else {
+                    DWRITE_FONT_STYLE_NORMAL
+                },
+                DWRITE_FONT_STRETCH_NORMAL,
+                em as f32,
+                windows::core::w!("es"),
+            )?;
+            f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
+            f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_FAR)?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+            let content = s.encode_utf16().collect::<Vec<_>>();
+            let layout = self
+                .factory
+                .CreateTextLayout(&content, &f, w as f32, h as f32)?;
+            if labels.len() >= 384 {
+                labels.clear();
+            }
+            labels.insert(key, layout.clone());
+            Ok(layout)
+        }
+    }
+}

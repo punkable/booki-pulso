@@ -49,6 +49,7 @@ fn click(hwnd: HWND, x: i32, y: i32) {
 pub(super) fn run(mut ui: Editor) {
     // Retain only the synthetic clips from the fixture.
     ui.layout = Default::default();
+    ui.layout.manual_width = true;
     ui.zoom = 1;
     ui.animation = false;
     ui.film = Default::default();
@@ -98,7 +99,7 @@ pub(super) fn run(mut ui: Editor) {
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r);
         let (w, h) = (r.right, r.bottom);
-        let top = h * 3 / 5;
+        let top = APP.with(|app| app.borrow().as_ref().unwrap().top());
         let take = |file| {
             CAPTURE.set(true);
             InvalidateRect(hwnd, null(), 0);
@@ -137,7 +138,7 @@ pub(super) fn run(mut ui: Editor) {
         UpdateWindow(hwnd);
         GetClientRect(hwnd, &mut r);
         let (w, h) = (r.right, r.bottom);
-        let top = h * 3 / 5;
+        let top = APP.with(|app| app.borrow().as_ref().unwrap().top());
         let take = |file| {
             SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
             CAPTURE.set(true);
@@ -210,8 +211,113 @@ pub(super) fn run(mut ui: Editor) {
         take("layout.png");
         click(hwnd, w - 303, 27);
         assert!(check(|ui| !ui.layout.swapped
-            && ui.side() == 0
+            && !ui.layout.manual_width
             && ui.top() == top));
+        // Exercise F11 on the runner, then size the real borderless swap chain
+        // to a QHD work surface even on a small virtual display.
+        SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
+        assert!(check(|ui| ui.restore.is_some()));
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            2560,
+            1440,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        InvalidateRect(hwnd, null(), 0);
+        UpdateWindow(hwnd);
+        GetClientRect(hwnd, &mut r);
+        assert_eq!((r.right, r.bottom), (2560, 1440));
+        let snap = |file| {
+            SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
+            CAPTURE.set(true);
+            InvalidateRect(hwnd, null(), 0);
+            UpdateWindow(hwnd);
+            let frame = FRAME.with(|cell| cell.borrow_mut().take()).unwrap();
+            assert_eq!(frame.len(), 2560 * 1440 * 4);
+            super::pictures::png(file, 2560, 1440, &frame);
+        };
+        let point = |x: i32, y: i32| {
+            APP.with(|app| {
+                let state = app.borrow();
+                let ui = state.as_ref().unwrap();
+                (ui.physical(x), ui.physical(y))
+            })
+        };
+        let press = |id: usize| {
+            let (px, py) = APP.with(|app| {
+                let state = app.borrow();
+                let ui = state.as_ref().unwrap();
+                let r = ui
+                    .control_area(id)
+                    .unwrap_or_else(|| panic!("missing control {id}"));
+                ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+            });
+            let (x, y) = point(px, py);
+            click(hwnd, x, y);
+        };
+        press(16);
+        pump_until(|ui| ui.library.as_ref().is_some_and(library::Library::ready));
+        SendMessageW(hwnd, WM_KEYDOWN, 39, 0);
+        assert!(check(|ui| ui.library.as_ref().unwrap().selection == 1));
+        snap("library.png");
+        SendMessageW(hwnd, WM_CHAR, 'u' as usize, 0);
+        assert!(check(|ui| ui.library.as_ref().unwrap().count() == 3));
+        SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+        press(19);
+        press(201);
+        press(67);
+        press(75);
+        press(27);
+        pump_until(|ui| ui.player.ready());
+        assert!(check(|ui| ui.notes.burn
+            && ui.notes.grade.grain == 6
+            && ui.notes.grade.face
+                == booki_estudio::cinema::Type::Editorial));
+        snap("qhd-text.png");
+        press(18);
+        press(101);
+        assert!(check(|ui| ui.clips[ui.selected].video));
+        press(80);
+        press(84);
+        pump_until(|ui| ui.player.ready());
+        assert!(check(|ui| ui.clips[ui.selected].entry
+            == booki_estudio::cinema::Entry::Dissolve
+            && ui.clips[ui.selected].entry_ms == 700));
+        snap("qhd-transition.png");
+        press(100);
+        if !check(|ui| ui.animation) {
+            press(39);
+        }
+        if check(|ui| ui.graph_open) {
+            press(54);
+        }
+        press(59);
+        pump_until(|ui| ui.player.ready());
+        snap("qhd-inspector.png");
+        press(54);
+        press(38);
+        pump_until(|ui| ui.film.pending.is_none() && ui.film.strips.iter().any(|s| s.stride == 1));
+        snap("qhd-curve.png");
+        press(13);
+        press(64);
+        assert!(check(|ui| ui.layout.preview == 60));
+        press(6);
+        pump_until(|ui| {
+            ui.player.playing
+                && ui.player.current.as_ref().is_some_and(|v| v.rate == 60)
+                && ui.player.pos > 3900
+        });
+        snap("qhd-play.png");
+        press(6);
+        SendMessageW(hwnd, WM_KEYDOWN, 70, 0);
+        pump_until(|ui| ui.player.ready());
+        snap("qhd-focus.png");
+        SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+        SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
+        assert!(check(|ui| ui.restore.is_none()));
         DestroyWindow(hwnd);
         UnregisterClassW(name.as_ptr(), instance);
     }
