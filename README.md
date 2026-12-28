@@ -42,9 +42,14 @@ El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos
 
 ## Del dock a Estudio
 
-![Vista de diseño de los widgets claros y oscuros](assets/brand/widgets.png)
+![Diseño del acceso, el modo Pulso y los mandos durante la toma](assets/brand/modo.png)
 
-En **Widgets → Multimedia** puedes fijar ambos por separado. El tamaño compacto muestra el estado en la mejilla del capibara. De izquierda a derecha se ven Pulso, grabación, pausa, Estudio y procesamiento. La tarjeta ancha añade texto y el dock vertical vuelve al icono. La ilustración compara dos radios de esquina.
+Fija **Pulso** una sola vez desde la galería de widgets o desde cualquiera de los dos complementos. El capibara cambia el dock de modo sin iniciar la captura. El fondo y las esquinas siguen los ajustes del dock.
+
+- **Círculo rojo** abre la preparación de la toma. Revisa la pantalla, la visibilidad de Booki y las fuentes de audio antes de confirmar.
+- **Claqueta** abre Estudio. Cada complemento se muestra solo si está habilitado.
+- **Pausa** conserva el vídeo y cambia a reanudar. **Tijeras** cierra la toma y deja preparada la siguiente. **Cuadrado rojo** finaliza la sesión.
+- **Cuadrícula** vuelve a tus aplicaciones sin detener la toma. Pulsa el widget para recuperar los controles.
 
 Cada sesión tiene su carpeta y una toma numerada por archivo. Puedes agrupar las sesiones por mes. Cuando reanudas una toma, Pulso añade un capítulo al MP4 si FFprobe puede medir los segmentos. Los reproductores compatibles permiten saltar a cada reanudación.
 

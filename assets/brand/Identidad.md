@@ -25,6 +25,6 @@ Reserva el rojo para indicar una grabación activa. Muestra el estado junto al s
 
 Los SVG tienen las letras convertidas en trazados. La muestra dock.png permite comparar tamaños. La firma usa el logotipo de texto de Booki de assets/brand/svg y su tipografía Booki Display. El capibara es una adaptación para Pulso.
 
-Los ocho iconos de acción usan una cuadrícula de 24 px y heredan el color del texto con currentColor. El orden de acciones.png es grabar, pausa, reanudar, cortar, repetir, Estudio, audio y exportar.
+El único widget de Pulso abre los mandos. La cara del capibara identifica el acceso. Las acciones se distinguen por su silueta en una cuadrícula de 24 px. Durante la grabación el widget compacto cambia al indicador de grabación o pausa. El fondo y sus esquinas se dibujan en Booki.
 
-Los widgets usan la silueta de Pulso sin placa incorporada. El dock calcula el fondo y las esquinas. Pulso cambia de reproducción a grabación o pausa. Estudio muestra una línea de tiempo y una flecha durante el procesamiento. Para regenerar los SVG ejecuta `node assets/dock.mjs`.
+Estudio utiliza la variante de la mascota con la línea de tiempo en su pestaña y su ejecutable. En el dock la claqueta abre el editor. Para regenerar las dos siluetas ejecuta `node assets/dock.mjs`.
