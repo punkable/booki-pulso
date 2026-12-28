@@ -28,6 +28,16 @@ jobs:
           python tests/roundtrip.py --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked -p booki-estudio --test montage -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo test --locked --workspace --bins preview_ -- --ignored
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($name in 'pulso','estudio') {
+            $file = Join-Path ([IO.Path]::GetTempPath()) "$name.png"
+            $png = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
+            for ($i = 0; $i -lt $png.Length; $i += 6000) {
+              Write-Output "RENDER-$name-$($png.Substring($i,[Math]::Min(6000,$png.Length-$i)))"
+            }
+          }
       - uses: actions/upload-artifact@v7
         with:
           name: booki-media-x64-test

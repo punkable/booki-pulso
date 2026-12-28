@@ -1,6 +1,7 @@
 //! All edits use integer milliseconds. Only an explicit export writes a video.
 use crate::Export;
 use booki_media::{ffmpeg, folder, probe, publish, run};
+use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
     path::{Path, PathBuf},
@@ -8,7 +9,8 @@ use std::{
     sync::Arc,
 };
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Clip {
     path: PathBuf,
     duration: u64,
@@ -21,6 +23,7 @@ pub struct Clip {
     pub denoise: bool,
     pub voice: bool,
     pub inset: bool,
+    #[serde(skip)]
     pub peaks: Arc<Vec<u8>>,
 }
 #[derive(Clone, Copy, Debug)]
@@ -211,11 +214,42 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
     }) {
         return Err(invalid());
     }
-    let (w, h) = format.size();
-    let duration = clips.iter().map(Clip::finish).max().ok_or_else(invalid)?;
+    let (mut cmd, audios) = compose(exe, format, clips, format.size(), length(clips), 30)?;
+    let duration = length(clips);
+    if audios > 0 {
+        cmd.args(["-map", "[out]", "-c:a", "aac", "-b:a", "192k"]);
+    }
+    cmd.args([
+        "-t",
+        &format!("{duration}ms"),
+        "-map_metadata",
+        "-1",
+        "-map_chapters",
+        "-1",
+    ])
+    .args(booki_media::encoder(exe, format.size(), "30", false))
+    .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
+    let stage = folder(dest.parent().ok_or_else(invalid)?, ".estudio")?;
+    let tmp = stage.join("timeline.mp4");
+    let result = run(cmd.arg(&tmp)).and_then(|_| publish(&tmp, dest));
+    let _ = fs::remove_file(tmp);
+    let _ = fs::remove_dir(stage);
+    result
+}
+pub fn length(clips: &[Clip]) -> u64 {
+    clips.iter().map(Clip::finish).max().unwrap_or(0)
+}
+fn compose(
+    exe: &Path,
+    format: Export,
+    clips: &[Clip],
+    (w, h): (u32, u32),
+    duration: u64,
+    fps: u32,
+) -> io::Result<(std::process::Command, usize)> {
     let mut cmd = ffmpeg(exe)?;
     cmd.args(["-nostdin", "-filter_complex_threads", "2"]);
-    let mut graph = format!("color=c=black:s={w}x{h}:r=30:d={duration}ms[v0]");
+    let mut graph = format!("color=c=black:s={w}x{h}:r={fps}:d={duration}ms[v0]");
     let mut audio = String::new();
     let mut audios = 0;
     let mut layer = 0;
@@ -239,7 +273,7 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
                 )
             } else {
                 format
-                    .filter()
+                    .filter_size(w, h)
                     .replace("[0:v:0]", &format!("[{i}:v:0]"))
                     .replace("[base]", &format!("[base{i}]"))
                     .replace("[fg]", &format!("[fg{i}]"))
@@ -247,7 +281,12 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
                     .replace("[back]", &format!("[back{i}]"))
                     .replace("[front]", &format!("[front{i}]"))
             };
-            let pos = if c.inset { "W-w-32:H-h-32" } else { "0:0" };
+            let margin = 32 * w / format.size().0;
+            let pos = if c.inset {
+                format!("W-w-{margin}:H-h-{margin}")
+            } else {
+                "0:0".into()
+            };
             graph.push_str(&format!(";{chain};[base{i}]setpts=PTS-STARTPTS+{}/1000/TB[layer{i}];[v{layer}][layer{i}]overlay={pos}:repeatlast=0:eof_action=pass:enable='between(t,{:.3},{:.3})'[v{}]",c.at,c.at as f64/1000.,c.finish() as f64/1000.,layer+1));
             layer += 1;
         }
@@ -265,33 +304,219 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
         graph.push_str(&format!(";{audio}amix=inputs={audios}:normalize=0:duration=longest,alimiter=limit=0.96:level=0:latency=1,apad[out]"));
     }
     cmd.args(["-filter_complex", &graph, "-map", &format!("[v{layer}]")]);
-    if audios > 0 {
-        cmd.args(["-map", "[out]", "-c:a", "aac", "-b:a", "192k"]);
+    Ok((cmd, audios))
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Project {
+    version: u8,
+    size: (u32, u32),
+    frame: String,
+    layers: Vec<Clip>,
+}
+fn project_file(path: &Path) -> bool {
+    path.is_absolute()
+        && path
+            .extension()
+            .is_some_and(|v| v.eq_ignore_ascii_case("pulso"))
+}
+pub fn save_project(path: &Path, format: Export, clips: &[Clip]) -> io::Result<()> {
+    use std::io::Write;
+    if !project_file(path) || path.exists() || clips.is_empty() || clips.len() > MAX {
+        return Err(invalid());
     }
-    cmd.args([
-        "-t",
-        &format!("{duration}ms"),
-        "-map_metadata",
-        "-1",
-        "-map_chapters",
-        "-1",
-        "-c:v",
-        "libx264",
-        "-pix_fmt",
-        "yuv420p",
-        "-preset",
-        "veryfast",
-        "-movflags",
-        "+faststart",
-    ]);
-    let stage = folder(dest.parent().ok_or_else(invalid)?, ".estudio")?;
-    let tmp = stage.join("timeline.mp4");
-    let result = run(cmd.arg(&tmp)).and_then(|_| publish(&tmp, dest));
+    let mut layers = clips.to_vec();
+    let dir = path.parent().ok_or_else(invalid)?.canonicalize()?;
+    for c in &mut layers {
+        if let Ok(relative) = c.path.strip_prefix(&dir) {
+            c.path = relative.into()
+        }
+    }
+    let bytes = serde_json::to_vec(&Project {
+        version: 1,
+        size: format.size(),
+        frame: format!("{:?}", format.frame),
+        layers,
+    })?;
+    if bytes.len() > 262144 {
+        return Err(invalid());
+    }
+    let stage = folder(&dir, ".estudio")?;
+    let tmp = stage.join("project");
+    let result = (|| {
+        let mut f = fs::File::create_new(&tmp)?;
+        f.write_all(&bytes)?;
+        f.sync_all()?;
+        drop(f);
+        publish(&tmp, path)
+    })();
     let _ = fs::remove_file(tmp);
     let _ = fs::remove_dir(stage);
     result
 }
+pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> {
+    use crate::Frame::*;
+    use booki_media::{Aspect::*, Resolution::*};
+    use std::io::Read;
+    use std::path::Component;
+    if !project_file(path) {
+        return Err(invalid());
+    }
+    let mut bytes = Vec::new();
+    fs::File::open(path)?.take(262145).read_to_end(&mut bytes)?;
+    if bytes.len() > 262144 {
+        return Err(invalid());
+    }
+    let mut project: Project = serde_json::from_slice(&bytes)?;
+    if project.version != 1 || project.layers.is_empty() || project.layers.len() > MAX {
+        return Err(invalid());
+    }
+    let (aspect, resolution) = match project.size {
+        (1920, 1080) => (Landscape, FullHd),
+        (1080, 1920) => (Portrait, FullHd),
+        (2560, 1440) => (Landscape, Qhd),
+        (1440, 2560) => (Portrait, Qhd),
+        _ => return Err(invalid()),
+    };
+    let frame = match project.frame.as_str() {
+        "FitBlur" => FitBlur,
+        "Crop" => Crop,
+        "FitColor" => FitColor,
+        _ => return Err(invalid()),
+    };
+    let mut cache = std::collections::HashMap::new();
+    for c in &mut project.layers {
+        if c.end > c.duration
+            || c.end.saturating_sub(c.start) < MIN
+            || c.at > 86400000
+            || c.gain > 200
+            || !(c.audio || c.video)
+        {
+            return Err(invalid());
+        }
+        if !c.path.extension().is_some_and(|v| {
+            ["mp4", "mov", "webm", "mkv"]
+                .iter()
+                .any(|e| v.eq_ignore_ascii_case(e))
+        }) {
+            return Err(invalid());
+        }
+        if c.path.is_relative() {
+            if !c
+                .path
+                .components()
+                .all(|p| matches!(p, Component::Normal(_)))
+            {
+                return Err(invalid());
+            }
+            c.path = path.parent().ok_or_else(invalid)?.join(&c.path);
+        }
+        #[cfg(windows)]
+        if !matches!(c.path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),std::path::Prefix::Disk(_)|std::path::Prefix::VerbatimDisk(_)))
+        {
+            return Err(invalid());
+        }
+        if !cache.contains_key(&c.path) {
+            let mut original = Clip::open(exe, &c.path, false)?;
+            original.peaks = crate::storage::waveform(&original, &original.path, exe)?.into();
+            cache.insert(c.path.clone(), original);
+        }
+        let source = &cache[&c.path];
+        if source.duration != c.duration || c.audio && !source.audio {
+            return Err(invalid());
+        }
+        c.path = source.path.clone();
+        c.peaks = source.peaks.clone();
+    }
+    Ok((
+        Export {
+            aspect,
+            resolution,
+            frame,
+        },
+        project.layers,
+    ))
+}
 
+pub const RATE: u64 = 15;
+pub struct Preview {
+    pub at: u64,
+    pub end: u64,
+    pub w: u32,
+    pub h: u32,
+    pub pixels: Vec<u8>,
+    pub pcm: Vec<u8>,
+}
+impl Preview {
+    pub fn frame(&self, time: u64) -> &[u8] {
+        let n = (self.w * self.h * 4) as usize;
+        let i = (time.saturating_sub(self.at) * RATE / 1000) as usize;
+        let start = i.min(self.pixels.len() / n - 1) * n;
+        &self.pixels[start..start + n]
+    }
+}
+/// Bound decoding to two seconds, skipping layers outside the current interval.
+pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
+    let duration = length(clips).saturating_sub(at).min(2000);
+    if duration == 0 || clips.len() > MAX {
+        return Err(invalid());
+    }
+    let (w, h) = if format.size().0 > format.size().1 {
+        (384, 216)
+    } else {
+        (216, 384)
+    };
+    let mut active = Vec::new();
+    for c in clips
+        .iter()
+        .filter(|c| c.at < at + duration && c.finish() > at)
+    {
+        let mut layer = c.clone();
+        layer.start += at.saturating_sub(c.at);
+        layer.at = c.at.saturating_sub(at);
+        layer.end = c.end.min(layer.start + duration - layer.at);
+        active.push(layer)
+    }
+    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, RATE as u32)?;
+    let t = format!("{duration}ms");
+    cmd.args([
+        "-loglevel",
+        "quiet",
+        "-t",
+        &t,
+        "-pix_fmt",
+        "bgra",
+        "-threads",
+        "1",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+    ]);
+    if audio > 0 {
+        cmd.args([
+            "-map", "[out]", "-t", &t, "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:2",
+        ]);
+    }
+    let out = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output()?;
+    let stride = (w * h * 4) as usize;
+    if !out.status.success()
+        || out.stdout.is_empty()
+        || out.stdout.len() % stride != 0
+        || out.stdout.len() > stride * 31
+        || out.stderr.len() > 192000
+    {
+        return Err(invalid());
+    }
+    Ok(Preview {
+        at,
+        end: at + duration,
+        w,
+        h,
+        pixels: out.stdout,
+        pcm: out.stderr,
+    })
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -69,6 +69,30 @@ fn synthetic_montage() {
     let clips = [base, sound, overlay];
     let dest = dir.join("edited.mp4");
     let format = Export::vertical(Resolution::FullHd);
+    use booki_estudio::timeline::{load_project, preview, save_project};
+    let project = dir.join("Versión 1.pulso");
+    save_project(&project, format, &clips).unwrap();
+    assert!(save_project(&project, format, &clips).is_err());
+    let (view, loaded) = load_project(&exe, &project).unwrap();
+    assert_eq!(view, format);
+    assert_eq!(loaded.len(), 3);
+    assert_eq!(loaded[1].gain, 60);
+    assert!(loaded[1].voice && loaded[1].denoise && loaded[2].inset);
+    assert!(
+        !String::from_utf8(fs::read(&project).unwrap())
+            .unwrap()
+            .contains("peaks")
+    );
+    let first = preview(&exe, view, &loaded, 0).unwrap();
+    assert_ne!(first.frame(0), first.frame(800));
+    assert!(first.pcm.iter().any(|v| *v != 0));
+    let last = preview(&exe, view, &loaded, 1800).unwrap();
+    assert!(last.pcm.is_empty());
+    assert!(preview(&exe, view, &loaded, 2000).is_err());
+    let mut bad: serde_json::Value = serde_json::from_slice(&fs::read(&project).unwrap()).unwrap();
+    bad["layers"][0]["at"] = u64::MAX.into();
+    fs::write(&project, bad.to_string()).unwrap();
+    assert!(load_project(&exe, &project).is_err());
     render(&exe, &dest, format, &clips).unwrap();
     let (duration, audio) = probe(&exe, &dest).unwrap();
     assert!(audio && (1.96..2.1).contains(&duration));

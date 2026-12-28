@@ -2,6 +2,8 @@
 //! Closing the control pipe ends capture even when the dock exits unexpectedly.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #[cfg(windows)]
+mod picker;
+#[cfg(windows)]
 mod windows;
 use booki_media::{ffmpeg, folder, publish, run, stamp};
 use std::{
@@ -36,7 +38,11 @@ impl Drop for Segment {
 struct Recorder {
     exe: PathBuf,
     work: PathBuf,
+    #[cfg(windows)]
+    target: Option<picker::Target>,
+    label: &'static str,
     source: Option<(i32, i32)>,
+    encoder: Vec<&'static str>,
     fps: String,
     height: String,
     #[cfg_attr(not(windows), allow(dead_code))]
@@ -58,6 +64,16 @@ impl Recorder {
         let raw = self.work.join("capture.mkv");
         let mut cmd = ffmpeg(&self.exe)?;
         if let Some((w, h)) = self.source {
+            #[cfg(windows)]
+            let (w, h, input) = match self.target {
+                Some(target) => {
+                    let (w, h) = target.size().ok_or_else(error)?;
+                    (w, h, format!("hwnd=0x{:x}", target.id))
+                }
+                None => (w, h, "desktop".into()),
+            };
+            #[cfg(not(windows))]
+            let input = String::from("desktop");
             cmd.args([
                 "-f",
                 "gdigrab",
@@ -70,7 +86,7 @@ impl Recorder {
                 "-video_size",
                 &format!("{w}x{h}"),
                 "-i",
-                "desktop",
+                &input,
             ]);
         } else {
             // Only synthetic frames and tones in test mode, including on CI.
@@ -94,26 +110,18 @@ impl Recorder {
             "scale={width}:{}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
             self.height, self.height
         );
-        cmd.args([
-            "-vf",
-            &scale,
-            "-c:v",
-            "libx264",
-            "-threads",
-            "4",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "20",
-            "-flush_packets",
-            "1",
-            "-pix_fmt",
-            "yuv420p",
-            "-g",
-            &self.fps,
-        ])
-        .arg(&raw)
-        .stdin(Stdio::piped());
+        cmd.args(["-vf", &scale])
+            .args(&self.encoder)
+            .args([
+                "-flush_packets",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+                "-g",
+                &self.fps,
+            ])
+            .arg(&raw)
+            .stdin(Stdio::piped());
         let start = Instant::now();
         #[cfg_attr(not(windows), allow(unused_mut))]
         let mut part = Segment {
@@ -268,7 +276,7 @@ impl Recorder {
             ]);
         }
         run(cmd.args(["-c", "copy", "-movflags", "+faststart", "out.mp4"]))?;
-        let name = format!("Pantalla · {} · Toma {:03}.mp4", self.when, self.take);
+        let name = format!("{} · {} · Toma {:03}.mp4", self.label, self.when, self.take);
         publish(&tmp, &self.work.parent().ok_or_else(error)?.join(name))?;
         for i in 0..self.segments {
             fs::remove_file(self.work.join(format!("part{i}.mkv")))?
@@ -313,8 +321,25 @@ fn worker() -> io::Result<()> {
     let source = match mode.to_str() {
         Some("--test-pattern") => None,
         #[cfg(windows)]
-        Some("--primary") => Some(windows::prepare()?),
+        Some("--primary" | "--window") => Some(windows::prepare()?),
         _ => return Err(error()),
+    };
+    #[cfg(windows)]
+    let target = if mode == "--window" {
+        match picker::choose()? {
+            Some(choice) => Some(choice),
+            None => {
+                println!("CANCELLED");
+                return Ok(());
+            }
+        }
+    } else {
+        None
+    };
+    let label = if mode == "--window" {
+        "Ventana"
+    } else {
+        "Pantalla"
     };
     let when = stamp();
     let root = if args.next().as_deref() == Some(std::ffi::OsStr::new("--monthly")) {
@@ -322,12 +347,26 @@ fn worker() -> io::Result<()> {
     } else {
         root
     };
-    let dir = folder(&root, &format!("Pantalla {when}"))?;
+    let dir = folder(&root, &format!("{label} {when}"))?;
     let work = folder(&dir, ".pulso")?;
+    let encoder = booki_media::encoder(
+        &exe,
+        if height == "1440" {
+            (2560, 1440)
+        } else {
+            (1920, 1080)
+        },
+        &fps,
+        true,
+    );
     let mut r = Recorder {
+        encoder,
         exe,
         work,
         source,
+        label,
+        #[cfg(windows)]
+        target,
         fps,
         height,
         sound,
@@ -347,6 +386,15 @@ fn worker() -> io::Result<()> {
     r.start()?;
     println!("RECORDING");
     loop {
+        #[cfg(windows)]
+        if r.target.is_some_and(|t| t.size().is_none()) {
+            if r.part.is_some() || r.segments > 0 {
+                r.save()?;
+            }
+            let _ = fs::remove_dir(&r.work);
+            println!("INTERRUPTED");
+            return Ok(());
+        }
         let message = match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(msg) => msg,
             Err(mpsc::RecvTimeoutError::Disconnected) => "STOP".into(),

@@ -143,3 +143,59 @@ pub fn probe(exe: &Path, video: &Path) -> io::Result<(f64, bool)> {
         .ok_or(io::ErrorKind::InvalidData)?;
     Ok((duration, raw.lines().any(|l| l == "codec_type=audio")))
 }
+
+/// Try a real frame at the target dimensions. A compiled encoder can still
+/// be unusable when the driver or a free hardware session is missing.
+pub fn encoder(exe: &Path, (w, h): (u32, u32), rate: &str, live: bool) -> Vec<&'static str> {
+    let preference = std::env::var("PULSO_ENCODER").unwrap_or_default();
+    for (key, codec) in [
+        ("nvidia", "h264_nvenc"),
+        ("intel", "h264_qsv"),
+        ("amd", "h264_amf"),
+    ] {
+        if preference != "auto" && preference != key {
+            continue;
+        }
+        let args = vec![
+            "-c:v",
+            codec,
+            "-b:v",
+            if w.max(h) > 1920 { "24M" } else { "16M" },
+        ];
+        let Ok(mut cmd) = ffmpeg(exe) else { break };
+        if cmd
+            .args([
+                "-nostdin",
+                "-f",
+                "lavfi",
+                "-i",
+                &format!("color=s={w}x{h}:r={rate}"),
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "yuv420p",
+            ])
+            .args(&args)
+            .args(["-f", "null", "-"])
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return args;
+        }
+    }
+    if live {
+        vec![
+            "-c:v",
+            "libx264",
+            "-threads",
+            "4",
+            "-preset",
+            "ultrafast",
+            "-crf",
+            "20",
+        ]
+    } else {
+        vec!["-c:v", "libx264", "-preset", "veryfast"]
+    }
+}

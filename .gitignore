@@ -13,3 +13,8 @@
 *.sqlite*
 /recordings/
 /projects/
+*.pulso
+*.peaks
+*.pcm
+/recovery/
+/cache/

@@ -78,7 +78,7 @@ fn headers_and_lengths() {
     }
 }
 
-fn header(count: u32) -> Vec<u8> {
+pub fn header(count: u32) -> Vec<u8> {
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + count * 2).to_le_bytes());
     wav.extend(b"WAVEfmt ");

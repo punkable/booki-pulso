@@ -149,12 +149,11 @@ impl Export {
             "[base]",
             "-map",
             "[audio]",
-            "-c:v",
-            "libx264",
+        ])
+        .args(booki_media::encoder(exe, self.size(), "30", false))
+        .args([
             "-pix_fmt",
             "yuv420p",
-            "-preset",
-            "veryfast",
             "-c:a",
             "aac",
             "-b:a",

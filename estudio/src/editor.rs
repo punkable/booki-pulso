@@ -24,7 +24,12 @@ use windows_sys::Win32::{
     },
 };
 const LEFT: i32 = 106;
-const TOP: i32 = 126;
+mod player;
+use booki_estudio::{
+    storage,
+    timeline::{length, load_project, save_project},
+};
+const TOP: i32 = 310;
 const ROW: i32 = 96;
 const TAN: u32 = 0x75aadf;
 const WHITE: u32 = 0xfaf9f8;
@@ -60,14 +65,16 @@ fn fill(dc: HDC, r: RECT, color: u32) {
         FillRect(dc, &r, brush);
     }
 }
-fn choose(hwnd: HWND, save: bool) -> Option<PathBuf> {
+fn choose(hwnd: HWND, save: bool, project: bool) -> Option<PathBuf> {
     let mut path = [0u16; 32768];
-    let filter = wide(if save {
+    let filter = wide(if project {
+        "Proyecto de Estudio\0*.pulso\0"
+    } else if save {
         "MP4\0*.mp4\0"
     } else {
         "Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0"
     });
-    let ext = wide("mp4");
+    let ext = wide(if project { "pulso" } else { "mp4" });
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
@@ -108,6 +115,10 @@ enum Done {
     Clip(Clip),
     Saved,
     Played,
+    Project(Export, Vec<Clip>),
+    Written,
+    Usage(String),
+    Cleared,
 }
 struct Editor {
     exe: PathBuf,
@@ -124,9 +135,31 @@ struct Editor {
     width: i32,
     height: i32,
     dirty: bool,
+    pending_save: bool,
+    player: player::Player,
+    auto: u32,
 }
 thread_local! {static APP:RefCell<Option<Editor>>=const{RefCell::new(None)};}
 impl Editor {
+    fn autosave(&mut self) -> bool {
+        if self.auto == 0 || !self.pending_save || self.clips.is_empty() {
+            return true;
+        }
+        if storage::snapshot(self.format, &self.clips).is_err() {
+            self.status = "Error de autoguardado. Guarda una copia con Ctrl+S.";
+            return false;
+        }
+        self.pending_save = false;
+        true
+    }
+    fn load(&mut self, hwnd: HWND, path: PathBuf) {
+        let exe = self.exe.clone();
+        self.status = "Abriendo proyecto…";
+        self.job(hwnd, move || {
+            let (format, clips) = load_project(&exe, &path)?;
+            Ok(Done::Project(format, clips))
+        });
+    }
     fn checkpoint(&mut self) {
         if self.undo.len() == 60 {
             self.undo.remove(0);
@@ -134,6 +167,8 @@ impl Editor {
         self.undo.push(self.clips.clone());
         self.redo.clear();
         self.dirty = true;
+        self.pending_save = true;
+        self.player.current = None;
     }
     fn fit(&mut self) {
         let max = self.clips.iter().map(Clip::finish).max().unwrap_or(10000);
@@ -166,13 +201,45 @@ impl Editor {
                     .len()
                     .saturating_sub(((self.height - TOP) / ROW).max(1) as usize);
                 self.fit();
+                self.seek(hwnd, self.player.pos, false);
                 self.status =
                     "Capa añadida. Clic derecho para separar el audio o cambiar la superposición.";
+            }
+            Ok(Ok(Done::Usage(report))) => {
+                if unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&report).as_ptr(),
+                        wide("Almacenamiento").as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    self.job(hwnd, || storage::clear().map(|_| Done::Cleared));
+                    return;
+                }
+            }
+            Ok(Ok(Done::Cleared)) => self.status = "Caché de ondas vaciada.",
+            Ok(Ok(Done::Written)) => {
+                self.dirty = false;
+                self.status = "Proyecto guardado. Conserva los vídeos originales.";
+            }
+            Ok(Ok(Done::Project(format, clips))) => {
+                self.clips = clips;
+                self.format = format;
+                self.undo.clear();
+                self.redo.clear();
+                self.player = Default::default();
+                self.scroll = 0;
+                self.selected = 0;
+                self.fit();
+                self.dirty = false;
+                self.pending_save = false;
+                self.seek(hwnd, 0, false);
             }
             Ok(Ok(Done::Played)) => self.status = "Prueba finalizada. No se guardó el audio.",
             Ok(Ok(Done::Saved)) => {
                 self.status = "Copia exportada. El proyecto sigue abierto.";
-                self.dirty = false;
             }
             _ => self.status = "No se pudo completar. Revisa el archivo y el espacio disponible.",
         }
@@ -185,19 +252,61 @@ impl Editor {
         if self.job.is_some() || self.drag.is_some() {
             return;
         }
+        let playing = self.player.playing;
+        self.player.pause(hwnd);
         match id {
+            4 => {
+                if let Some(path) = choose(hwnd, false, true) {
+                    if self.dirty
+                        && unsafe {
+                            MessageBoxW(
+                                hwnd,
+                                wide("¿Reemplazar el montaje actual sin guardar una copia manual?")
+                                    .as_ptr(),
+                                wide("Estudio").as_ptr(),
+                                MB_YESNO | MB_DEFBUTTON2,
+                            )
+                        } != IDYES
+                    {
+                        return;
+                    }
+                    if self.autosave() {
+                        self.load(hwnd, path);
+                    }
+                }
+            }
+            5 if !self.clips.is_empty() => {
+                if let Some(path) = choose(hwnd, true, true) {
+                    if path.exists() {
+                        self.status = "Elige un nombre nuevo para conservar la versión anterior.";
+                        return;
+                    }
+                    let (format, clips) = (self.format, self.clips.clone());
+                    self.job(hwnd, move || {
+                        save_project(&path, format, &clips).map(|_| Done::Written)
+                    });
+                }
+            }
+            6 => {
+                if playing {
+                    self.status = "Pausa"
+                } else {
+                    self.seek(hwnd, self.player.pos, true)
+                }
+            }
+            7 => self.job(hwnd, || storage::report().map(Done::Usage)),
             0 => {
                 if self.clips.len() >= MAX {
                     self.status = "Límite de 12 capas.";
                     return;
                 }
-                if let Some(path) = choose(hwnd, false) {
+                if let Some(path) = choose(hwnd, false, false) {
                     self.status = "Leyendo vídeo y forma de onda…";
                     let exe = self.exe.clone();
                     let inset = self.clips.iter().any(|c| c.video);
                     self.job(hwnd, move || {
                         let mut c = Clip::open(&exe, &path, inset)?;
-                        c.peaks = c.waveform(&exe)?.into();
+                        c.peaks = storage::waveform(&c, &path, &exe)?.into();
                         Ok(Done::Clip(c))
                     });
                 }
@@ -211,6 +320,8 @@ impl Editor {
                 if let Some(prev) = from.pop() {
                     to.push(std::mem::replace(&mut self.clips, prev));
                     self.dirty = true;
+                    self.pending_save = true;
+                    self.player.current = None;
                     self.fit();
                     self.status = if id == 1 {
                         "Cambio deshecho"
@@ -220,7 +331,7 @@ impl Editor {
                 }
             }
             3 if !self.clips.is_empty() => {
-                if let Some(path) = choose(hwnd, true) {
+                if let Some(path) = choose(hwnd, true, false) {
                     if path.exists()
                         || !path
                             .extension()
@@ -250,8 +361,20 @@ impl Editor {
         if self.job.is_some() || self.drag.is_some() {
             return;
         }
-        if (14..50).contains(&y) && x >= 18 && !right {
-            self.action(hwnd, ((x - 18) / 126) as usize);
+        if (14..50).contains(&y) && (18..898).contains(&x) && !right {
+            self.action(hwnd, [0, 4, 5, 1, 2, 7, 3][((x - 18) / 126) as usize]);
+            return;
+        }
+        if (155..201).contains(&y) && (22..166).contains(&x) && !right {
+            self.action(hwnd, 6);
+            return;
+        }
+        if (TOP - 34..TOP).contains(&y) && x >= LEFT && !right {
+            self.seek(
+                hwnd,
+                ((x - LEFT) as f64 / self.scale()) as u64,
+                self.player.playing,
+            );
             return;
         }
         if y < TOP {
@@ -261,6 +384,7 @@ impl Editor {
         let Some(c) = self.clips.get(i) else {
             return;
         };
+        self.player.pause(hwnd);
         self.selected = i;
         let (a, b) = self.bounds(c);
         if right {
@@ -402,41 +526,94 @@ impl Editor {
     }
     fn draw(&self, dc: HDC) {
         fill(dc, rect(0, 0, self.width, self.height), 0x201e1d);
-        for (i, s) in ["+ Añadir vídeo", "Deshacer", "Rehacer", "Exportar MP4"]
-            .iter()
-            .enumerate()
+        for (i, s) in [
+            "+ Añadir vídeo",
+            "Abrir proyecto",
+            "Guardar como",
+            "Deshacer",
+            "Rehacer",
+            "Espacio en PC",
+            "Exportar MP4",
+        ]
+        .iter()
+        .enumerate()
         {
             let x = 18 + i as i32 * 126;
             fill(
                 dc,
                 rect(x, 14, 116, 36),
-                if i == 3 { TAN } else { 0x393636 },
+                if i == 6 { TAN } else { 0x393636 },
             );
             text(
                 dc,
                 s,
                 rect(x + 10, 14, 100, 36),
-                if i == 3 { 0x201e1d } else { WHITE },
+                if i == 6 { 0x201e1d } else { WHITE },
             );
         }
         let (w, h) = self.format.size();
         text(
             dc,
-            &format!("Pulso    /    Estudio     ·     {w} × {h}"),
-            rect(540, 14, self.width - 552, 36),
+            &format!("Salida     ·     {w} × {h}"),
+            rect(self.width - 225, 128, 215, 32),
             TAN,
         );
         text(dc, self.status, rect(18, 55, self.width - 36, 30), MUTED);
         fill(dc, rect(0, 92, self.width, self.height - 92), 0x171616);
+        fill(dc, rect(22, 155, 144, 46), TAN);
+        text(
+            dc,
+            if self.player.playing {
+                "Pausar"
+            } else {
+                "Reproducir"
+            },
+            rect(42, 155, 120, 46),
+            0x201e1d,
+        );
+        text(dc, "PULSO    /    Estudio", rect(22, 111, 220, 32), TAN);
+        let clock = |t: u64| format!("{:02}:{:02}.{:01}", t / 60000, t / 1000 % 60, t / 100 % 10);
+        text(
+            dc,
+            &format!(
+                "{}   /   {}",
+                clock(self.player.pos),
+                clock(length(&self.clips))
+            ),
+            rect(22, 209, 240, 30),
+            WHITE,
+        );
+        text(
+            dc,
+            &if self.auto == 0 {
+                "Autoguardado apagado".into()
+            } else {
+                format!("Autoguardado   ·   {} s", self.auto)
+            },
+            rect(self.width - 225, 168, 220, 30),
+            MUTED,
+        );
+        text(
+            dc,
+            if self.dirty {
+                "Cambios sin guardar"
+            } else {
+                "Proyecto local"
+            },
+            rect(self.width - 225, 203, 220, 30),
+            if self.dirty { TAN } else { MUTED },
+        );
+        fill(dc, rect(self.width / 2 - 160, 90, 320, 180), 0x101010);
+        self.player.draw(dc, self.width);
         let ticks = ((self.width - LEFT) / 96).clamp(1, 14);
         for i in 0..ticks {
             let t = self.span * i as u64 / ticks as u64;
             let x = LEFT + (self.scale() * t as f64) as i32;
-            fill(dc, rect(x, 115, 1, self.height - 115), 0x353130);
+            fill(dc, rect(x, TOP - 11, 1, self.height - TOP + 11), 0x353130);
             text(
                 dc,
                 &format!("{:02}:{:02}.{:01}", t / 60000, t / 1000 % 60, t / 100 % 10),
-                rect(x, 92, 88, 24),
+                rect(x, TOP - 34, 88, 24),
                 MUTED,
             );
         }
@@ -444,7 +621,7 @@ impl Editor {
             text(
                 dc,
                 "Añade un vídeo para comenzar. El segundo aparece sobre el primero.",
-                rect(LEFT, 160, self.width - LEFT - 20, 40),
+                rect(LEFT, TOP + 20, self.width - LEFT - 20, 40),
                 WHITE,
             );
         }
@@ -510,6 +687,11 @@ impl Editor {
             for x in [a, b - 5] {
                 fill(dc, rect(x, y, 5, 84), color);
             }
+        }
+        if !self.clips.is_empty() {
+            let x = LEFT + (self.scale() * self.player.pos as f64) as i32;
+            fill(dc, rect(x, TOP - 9, 2, self.height - TOP + 9), WHITE);
+            fill(dc, rect(x - 4, TOP - 10, 10, 6), WHITE);
         }
     }
     fn paint(&mut self, hwnd: HWND) {
@@ -580,7 +762,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
     match msg {
         WM_GETMINMAXINFO if l != 0 => {
             unsafe {
-                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 670, y: 340 };
+                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 930, y: 490 };
             }
             return true;
         }
@@ -603,16 +785,29 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_KEYDOWN if unsafe { GetKeyState(17) } < 0 => match w {
             90 => ui.action(hwnd, 1),
             89 => ui.action(hwnd, 2),
-            79 => ui.action(hwnd, 0),
+            79 => ui.action(hwnd, 4),
+            83 => ui.action(hwnd, 5),
+            73 => ui.action(hwnd, 0),
             _ => return false,
         },
+        WM_KEYDOWN if w == 32 && l & (1 << 30) == 0 => ui.action(hwnd, 6),
+        WM_TIMER if w == 2 => ui.tick(hwnd),
+        WM_TIMER if w == 3 => {
+            if ui.drag.is_none() {
+                ui.autosave();
+            }
+        }
         WM_TIMER => ui.poll(hwnd),
         WM_CLOSE => {
+            ui.player.pause(hwnd);
+            if ui.drag.is_none() {
+                ui.autosave();
+            }
             if ui.job.is_some() {
                 ui.status = "Espera a que termine la operación para cerrar.";
             } else if !ui.dirty
                 || unsafe {
-                    MessageBoxW(hwnd,wide("Al cerrar se perderá el montaje editable. Los archivos originales se conservan. ¿Cerrar?").as_ptr(),wide("Estudio").as_ptr(),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)
+                    MessageBoxW(hwnd,wide("Hay cambios sin guardar en un proyecto manual. ¿Cerrar de todas formas?").as_ptr(),wide("Estudio").as_ptr(),MB_YESNO|MB_ICONWARNING|MB_DEFBUTTON2)
                 } == IDYES
             {
                 return false;
@@ -625,9 +820,8 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
     }
     true
 }
-pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
-    let class = wide("BookiPulsoTimeline");
-    let editor = Editor {
+fn new_editor(exe: PathBuf, format: Export) -> Editor {
+    Editor {
         exe,
         format,
         clips: vec![],
@@ -641,8 +835,21 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         height: 640,
         span: 10000,
         dirty: false,
+        pending_save: false,
+        player: Default::default(),
+        auto: match std::env::var("PULSO_AUTOSAVE").as_deref() {
+            Ok("off") => 0,
+            Ok("15") => 15,
+            Ok("120") => 120,
+            Ok("300") => 300,
+            _ => 60,
+        },
         status: "Arrastra la cabecera para mover, los bordes para recortar y la onda para ajustar el volumen.",
-    };
+    }
+}
+pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
+    let class = wide("BookiPulsoTimeline");
+    let editor = new_editor(exe, format);
     APP.with(|state| *state.borrow_mut() = Some(editor));
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_SYSTEM_AWARE);
@@ -675,6 +882,23 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         if hwnd.is_null() {
             return Err(io::Error::last_os_error());
         }
+        APP.with(|state| {
+            let mut state = state.borrow_mut();
+            let ui = state.as_mut().unwrap();
+            if ui.auto > 0 {
+                SetTimer(hwnd, 3, ui.auto * 1000, None);
+                if let Some(path) = storage::recent()
+                    && MessageBoxW(
+                        hwnd,
+                        wide("¿Abrir el último autoguardado local?").as_ptr(),
+                        wide("Recuperar montaje").as_ptr(),
+                        MB_YESNO,
+                    ) == IDYES
+                {
+                    ui.load(hwnd, path);
+                }
+            }
+        });
         let mut message = MSG::default();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
             TranslateMessage(&message);
@@ -682,4 +906,74 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod pictures {
+    use super::*;
+    include!("../../tests/snapshot.rs");
+    #[test]
+    #[ignore = "needs Windows and FFmpeg"]
+    fn preview_editor() {
+        use booki_estudio::{Frame, timeline::preview};
+        use booki_media::{Aspect, Resolution};
+        let exe = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+            .map(|d| d.join("ffmpeg.exe"))
+            .find(|p| p.is_file())
+            .unwrap();
+        let dir = booki_media::folder(&std::env::temp_dir(), "montaje").unwrap();
+        let video = dir.join("Circuito.mp4");
+        assert!(
+            std::process::Command::new(&exe)
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "testsrc2=size=640x360:duration=8:rate=30",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "sine=duration=8:frequency=440",
+                    "-af",
+                    "volume=5*abs(sin(t*5)):eval=frame",
+                    "-c:a",
+                    "aac"
+                ])
+                .arg(&video)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut base = Clip::open(&exe, &video, false).unwrap();
+        base.peaks = base.waveform(&exe).unwrap().into();
+        let mut sound = base
+            .detach()
+            .unwrap()
+            .drag(Handle::Left, 300)
+            .drag(Handle::Volume, -20);
+        sound.voice = true;
+        sound.denoise = true;
+        let mut inset = base.drag(Handle::Right, -3800).drag(Handle::Move, 1200);
+        inset.inset = true;
+        let mut ui = new_editor(
+            exe,
+            Export {
+                frame: Frame::FitColor,
+                aspect: Aspect::Landscape,
+                resolution: Resolution::FullHd,
+            },
+        );
+        ui.clips = vec![base, sound, inset];
+        ui.selected = 1;
+        ui.fit();
+        ui.width = 1080;
+        ui.height = 640;
+        ui.player.pos = 2600;
+        ui.player.current = Some(preview(&ui.exe, ui.format, &ui.clips, 2600).unwrap());
+        ui.status = "Pausa    ·    Espacio para reproducir";
+        screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

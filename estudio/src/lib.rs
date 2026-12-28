@@ -1,5 +1,6 @@
 //! Project export settings and target-size estimation.
 pub mod silence;
+pub mod storage;
 pub mod timeline;
 use booki_media::{Aspect, Resolution, dimensions};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +61,9 @@ pub struct Trim {
 impl Export {
     pub fn filter(self) -> String {
         let (w, h) = self.size();
+        self.filter_size(w, h)
+    }
+    fn filter_size(self, w: u32, h: u32) -> String {
         let fit = format!(
             "scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1"
         );
@@ -126,30 +130,22 @@ impl Export {
         } else {
             "0:a:0?"
         };
-        cmd.args([
-            "-filter_complex",
-            &graph,
-            "-map",
-            output,
-            "-map",
-            audio,
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-map_metadata",
-            "-1",
-            "-map_chapters",
-            "-1",
-            "-movflags",
-            "+faststart",
-        ]);
+        cmd.args(["-filter_complex", &graph, "-map", output, "-map", audio])
+            .args(booki_media::encoder(exe, self.size(), "30", false))
+            .args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-movflags",
+                "+faststart",
+            ]);
         if let Some(end) = trim.end_ms {
             cmd.args(["-t", &format!("{}ms", end - trim.start_ms)]);
         }
@@ -234,30 +230,22 @@ impl Export {
             "[v0][v1]xfade=transition={trans}:duration={seconds}:offset={:.6}[v];[a0][a1]acrossfade=d={seconds}[a]",
             durations[0] - seconds
         );
-        cmd.args([
-            "-filter_complex",
-            &graph,
-            "-map",
-            "[v]",
-            "-map",
-            "[a]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            "veryfast",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "aac",
-            "-b:a",
-            "192k",
-            "-map_metadata",
-            "-1",
-            "-map_chapters",
-            "-1",
-            "-movflags",
-            "+faststart",
-        ]);
+        cmd.args(["-filter_complex", &graph, "-map", "[v]", "-map", "[a]"])
+            .args(booki_media::encoder(exe, self.size(), "30", false))
+            .args([
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                "-map_metadata",
+                "-1",
+                "-map_chapters",
+                "-1",
+                "-movflags",
+                "+faststart",
+            ]);
         let stage = folder(
             dest.parent().ok_or(io::ErrorKind::InvalidInput)?,
             ".estudio",
