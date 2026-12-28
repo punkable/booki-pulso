@@ -1,0 +1,15 @@
+/target/
+.env*
+*.mp4
+*.mov
+*.mkv
+*.wav
+*.webm
+*.log
+*.pfx
+*.pem
+*.key
+*.db
+*.sqlite*
+/recordings/
+/projects/
