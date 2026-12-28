@@ -27,4 +27,4 @@ Los SVG tienen las letras convertidas en trazados. La muestra dock.png permite c
 
 El único widget de Pulso abre los mandos. La cara del capibara identifica el acceso. Las acciones se distinguen por su silueta en una cuadrícula de 24 px. Durante la grabación el widget compacto cambia al indicador de grabación o pausa. El fondo y sus esquinas se dibujan en Booki.
 
-Estudio utiliza la variante de la mascota con la línea de tiempo en su pestaña y su ejecutable. En el dock la claqueta abre el editor. Para regenerar las dos siluetas ejecuta `node assets/dock.mjs`.
+Estudio utiliza la variante de la mascota con la línea de tiempo en su pestaña y su ejecutable. En el dock la claqueta abre el editor. Para regenerar las dos siluetas ejecuta `cargo run --locked -p booki-estudio --example dock`.

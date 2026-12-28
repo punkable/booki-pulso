@@ -26,6 +26,20 @@ Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus to
 
 [Arquitectura propuesta](docs/arquitectura.md)
 
+## Dos pantallas
+
+Con el escritorio extendido, el monitor con flecha mueve los mandos sin cambiar la fuente. Pulso muestra tiempo activo, número de toma, perfil y niveles de audio. La miniatura es una muestra de la pantalla principal en memoria, independiente de la codificación. Se actualiza hasta cuatro veces por segundo durante la grabación. Puedes desactivarla en Pulso. Los FPS son los configurados.
+
+## Capas en Estudio
+
+Elige formato y resolución en Estudio antes de abrir **Línea de tiempo**. Añade un vídeo por capa. El segundo aparece en una esquina. Usa el menú contextual para alternar entre la esquina y el cuadro completo o cambiar el orden de composición.
+
+- Arrastra la cabecera del clip para moverlo o uno de sus bordes para recortarlo.
+- Arrastra la onda hacia abajo para reducir el volumen y hacia arriba para subirlo. El clic derecho permite separar el audio, reducir ruido, mejorar la voz o escuchar los primeros cuatro segundos de esa pista. La escucha sale por el dispositivo predeterminado y puede entrar en una grabación del PC.
+- Ctrl+Z deshace y Ctrl+Y rehace. La rueda recorre las capas. Exporta a un MP4 nuevo antes de cerrar.
+
+La primera versión del editor nativo está en español y admite doce capas y sesenta pasos de historial en memoria. El proyecto editable no persiste al cerrar. La reproducción completa del montaje aún está pendiente.
+
 ## Verificación local
 
 Con Rust estable y Cargo, desde la raíz del repositorio

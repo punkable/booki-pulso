@@ -1,5 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 mod cues;
+#[cfg(windows)]
+mod editor;
 use booki_estudio::{Export, Frame, Transition, Trim};
 use booki_media::{Aspect, Resolution};
 use std::{env, io, path::PathBuf};
@@ -23,6 +25,32 @@ fn execute() -> io::Result<()> {
         return Ok(());
     }
     let input = PathBuf::from(next()?);
+    #[cfg(windows)]
+    if input == std::path::Path::new("--timeline") {
+        let frame = match next()?.to_str() {
+            Some("horizontal") => Frame::FitColor,
+            Some("vertical") => Frame::FitBlur,
+            Some("crop") => Frame::Crop,
+            _ => return Err(io::ErrorKind::InvalidInput.into()),
+        };
+        let resolution = if next()? == "1440" {
+            Resolution::Qhd
+        } else {
+            Resolution::FullHd
+        };
+        return editor::open(
+            exe,
+            Export {
+                frame,
+                resolution,
+                aspect: if frame == Frame::FitColor {
+                    Aspect::Landscape
+                } else {
+                    Aspect::Portrait
+                },
+            },
+        );
+    }
     let dest = PathBuf::from(next()?);
     let invalid = io::ErrorKind::InvalidInput;
     let format = next()?;

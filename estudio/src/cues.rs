@@ -13,14 +13,7 @@ pub fn wave(name: &str) -> io::Result<Vec<u8>> {
         _ => return Err(io::ErrorKind::InvalidInput.into()),
     };
     let count = (48000. * seconds) as u32;
-    let mut wav = b"RIFF".to_vec();
-    wav.extend((36 + count * 2).to_le_bytes());
-    wav.extend(b"WAVEfmt ");
-    for v in [16u32, 0x10001, 48000, 96000, 0x100002] {
-        wav.extend(v.to_le_bytes())
-    }
-    wav.extend(b"data");
-    wav.extend((count * 2).to_le_bytes());
+    let mut wav = header(count);
     let (mut seed, mut low) = (1979u32, 0f32);
     for i in 0..count {
         let t = i as f32 / 48000.;
@@ -49,8 +42,17 @@ pub fn wave(name: &str) -> io::Result<Vec<u8>> {
 }
 #[cfg(windows)]
 pub fn play(name: &str) -> io::Result<()> {
+    play_bytes(&wave(name)?)
+}
+#[cfg(windows)]
+pub fn audition(pcm: &[u8]) -> io::Result<()> {
+    let mut bytes = header((pcm.len() / 2) as u32);
+    bytes.extend_from_slice(pcm);
+    play_bytes(&bytes)
+}
+#[cfg(windows)]
+fn play_bytes(bytes: &[u8]) -> io::Result<()> {
     use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_MEMORY, SND_NODEFAULT, SND_SYNC};
-    let bytes = wave(name)?;
     // Play synchronously on this short-lived worker, preserving the memory buffer.
     if unsafe {
         PlaySoundW(
@@ -74,4 +76,16 @@ fn headers_and_lengths() {
             bytes.len()
         );
     }
+}
+
+fn header(count: u32) -> Vec<u8> {
+    let mut wav = b"RIFF".to_vec();
+    wav.extend((36 + count * 2).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    for v in [16u32, 0x10001, 48000, 96000, 0x100002] {
+        wav.extend(v.to_le_bytes())
+    }
+    wav.extend(b"data");
+    wav.extend((count * 2).to_le_bytes());
+    wav
 }
