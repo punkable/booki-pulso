@@ -98,6 +98,32 @@ fn synthetic_montage() {
     assert_eq!(sixty.rate, 60);
     assert_eq!(sixty.pixels.len(), 480 * 270 * 4 * 60);
     assert_eq!(sixty.pcm.len(), 192000);
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::scope(|scope| {
+        let source = std::slice::from_ref(&base);
+        let path = &exe;
+        scope.spawn(move || {
+            booki_estudio::timeline::Stream {
+                rate: 60,
+                wide: true,
+                grade: Grade::default(),
+            }
+            .pump(path, format, source, 0, &tx)
+            .unwrap()
+        });
+        let mut at = 0;
+        for part in rx {
+            let part = part.unwrap();
+            assert_eq!(
+                (part.at, part.end, part.w, part.h),
+                (at, at + 200, 540, 960)
+            );
+            assert_eq!(part.pixels.len(), 540 * 960 * 4 * 12);
+            assert_eq!(part.pcm.len(), 38400);
+            at += 200;
+        }
+        assert_eq!(at, 2000);
+    });
     let (mut left, mut right) = base.split(1000).unwrap();
     left.track = Some(0);
     right.track = Some(0);
@@ -135,6 +161,12 @@ fn synthetic_montage() {
     let notes = booki_estudio::notes::Notes {
         grade: booki_estudio::cinema::Grade {
             face: booki_estudio::cinema::Type::Editorial,
+            color: booki_estudio::color::Color {
+                adjust: booki_estudio::color::PRESETS[1],
+                ..Default::default()
+            },
+            glow: 40,
+            vignette: 30,
             grain: 8,
             ..Default::default()
         },

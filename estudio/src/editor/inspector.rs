@@ -15,7 +15,7 @@ impl Editor {
             if w < 30 || h < 30 {
                 return;
             }
-            let grade = self.notes.grade;
+            let grade = &self.notes.grade;
             let safe = w * 6 / 100;
             let bottom = r.bottom - grade.bottom(w, h);
             let height = bottom - r.top - 6;
@@ -59,7 +59,7 @@ impl Editor {
         if self.clips.is_empty() {
             return;
         }
-        let mut grade = self.notes.grade;
+        let mut grade = self.notes.grade.clone();
         match id {
             66..=69 => grade.face = Type::ALL[id - 66],
             70 => grade.size = (grade.size - 1).max(-2),
@@ -195,7 +195,7 @@ impl Editor {
         let (_, x, d) = self.columns();
         let w = 180 + d;
         let b = self.top() - 80;
-        let grade = self.notes.grade;
+        let grade = &self.notes.grade;
         let tall = b >= 510;
         let clip = self.clips.get(self.selected);
         if self.text_panel {

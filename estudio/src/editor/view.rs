@@ -83,7 +83,7 @@ impl Editor {
         let (a, b) = ((fw as f64 * scale) as i32, (fh as f64 * scale) as i32);
         let target = rect((w - a) / 2, 58 + (h - 153 - b) / 2, a, b);
         if let Some(v) = &self.player.current {
-            c.image(target, v.frame(self.player.pos), v.w as _, v.h as _);
+            self.picture(c, target, v);
             let mode = if self.player.playing {
                 format!("Reproducción · {} fps", v.rate)
             } else {
@@ -140,30 +140,38 @@ impl Editor {
             if self.notes.sixty { "60 fps" } else { "30 fps" },
             "",
         );
-        put(18, rect(m, 70, 73, 33), "Clips", "\u{e8b9}");
-        put(19, rect(m + 75, 70, 78, 33), "Texto", "\u{e7f0}");
-        if !self.text_panel {
-            put(
-                17,
-                rect(m + 151 + d, 71, 29, 30),
-                "",
-                if self.layout.list {
-                    "\u{e80a}"
-                } else {
-                    "\u{e8fd}"
-                },
-            );
-            put(0, rect(m, 113, 180 + d, 34), "Importar vídeo", "\u{e710}");
-            put(
-                15,
-                rect(m, b - 42, 180 + d, 29),
-                "Recuperaciones",
-                "\u{e81c}",
-            );
-        } else {
-            put(28, rect(m, 113, 140 + d, 34), "Transcribir", "\u{e8d6}");
-            put(26, rect(m + 146 + d, 113, 34, 34), "", "\u{e710}");
-            put(27, rect(m, b - 42, 180 + d, 29), "Incluir en MP4", "");
+        if !self.grade.open {
+            put(18, rect(m, 70, 73, 33), "Clips", "\u{e8b9}");
+            put(19, rect(m + 75, 70, 78, 33), "Texto", "\u{e7f0}");
+            if !self.text_panel {
+                put(
+                    17,
+                    rect(m + 151 + d, 71, 29, 30),
+                    "",
+                    if self.layout.list {
+                        "\u{e80a}"
+                    } else {
+                        "\u{e8fd}"
+                    },
+                );
+                put(0, rect(m, 113, 180 + d, 34), "Importar vídeo", "\u{e710}");
+                put(
+                    15,
+                    rect(m, b - 42, 180 + d, 29),
+                    "Recuperaciones",
+                    "\u{e81c}",
+                );
+            } else {
+                put(28, rect(m, 113, 140 + d, 34), "Transcribir", "\u{e8d6}");
+                put(26, rect(m + 146 + d, 113, 34, 34), "", "\u{e710}");
+                put(27, rect(m, b - 42, 180 + d, 29), "Incluir en MP4", "");
+            }
+        }
+        for (id, r, _) in self.work_tabs() {
+            put(id, r, "", "");
+        }
+        for (id, r) in self.grade_boxes() {
+            put(id, r, "", "");
         }
         put(16, rect(490, 10, 98, 34), "Tomas", "\u{e8b9}");
         put(4, rect(164, 10, 74, 34), "Abrir", "\u{e8e5}");
@@ -227,6 +235,9 @@ impl Editor {
         put(11, rect(w - 234, b + 6, 34, 32), "", "\u{e738}");
         put(12, rect(w - 134, b + 6, 34, 32), "", "\u{e710}");
         put(13, rect(w - 92, b + 6, 76, 32), "Ajustar", "");
+        if self.grade.open {
+            return buttons;
+        }
         for (id, r) in self.inspector_boxes() {
             put(id, r, "", "");
         }
@@ -360,6 +371,13 @@ impl Editor {
     }
     #[cfg(test)]
     pub fn control_area(&self, id: usize) -> Option<RECT> {
+        if id >= 3000 {
+            return self
+                .controls()
+                .into_iter()
+                .find(|b| b.id == id)
+                .map(|b| b.area);
+        }
         if id >= 200 {
             return self
                 .transcript_rows()
@@ -382,7 +400,9 @@ impl Editor {
             if let Some((i, _)) = self.transcript_rows().find(|(_, r)| inside(*r, x, y)) {
                 return Some(200 + i);
             }
-        } else if let Some((i, _)) = self.media_cells().find(|(_, r)| inside(*r, x, y)) {
+        } else if !self.grade.open
+            && let Some((i, _)) = self.media_cells().find(|(_, r)| inside(*r, x, y))
+        {
             return Some(i + 100);
         }
         if inside(self.transport_bar(), x, y) {
@@ -396,30 +416,17 @@ impl Editor {
             .find(|b| inside(b.area, x, y))
             .map(|b| b.id)
     }
-    pub fn draw(&self, c: Canvas) {
-        if self.focus_view {
-            self.focus_player(c);
-            return;
-        }
-        let (w, h, top) = (self.width, self.height, self.top());
-        let b = top - 80;
-        let (m, x, d) = self.columns();
-        c.block(rect(0, 0, w, h), BG, 0);
-        c.block(rect(0, 0, w, 53), 0x191716, 0);
-        c.block(rect(0, 52, w, 1), CARD, 0);
-        c.logo(18, 10);
-        c.text(rect(58, 6, 90, 40), "Estudio", INK, -21);
-        for xx in [149, 484, w - 284] {
-            c.block(rect(xx, 16, 1, 22), LINE, 0);
-        }
-        let auto = if self.auto == 0 {
-            "Manual".into()
-        } else {
-            format!("Auto · {} s", self.auto)
-        };
-        let tone = if self.pending_save { GOLD } else { MINT };
-        c.block(rect(608, 23, 7, 7), tone, 4);
-        c.text(rect(624, 10, (w - 994).min(130), 34), &auto, DIM, 12);
+    fn picture(&self, c: Canvas, target: RECT, v: &booki_estudio::timeline::Preview) {
+        c.display(
+            target,
+            v.frame(self.player.pos),
+            v.w as _,
+            v.h as _,
+            (!self.grade.compare).then_some(&self.notes.grade.color),
+        );
+    }
+    fn meter(&self, c: Canvas) {
+        let w = self.width;
         if w >= 1580 {
             let text = if self.player.playing && self.player.measured > 0 {
                 format!("{} fps visibles", self.player.measured)
@@ -430,147 +437,24 @@ impl Editor {
             };
             c.center(rect(w - 748, 10, 152, 34), &text, DIM, 13);
         }
-        for area in [
-            rect(10, 62, 206 + d, b - 67),
-            rect(224 + d, 62, w - 448 - 2 * d, b - 67),
-            rect(w - 216 - d, 62, 206 + d, b - 67),
-        ] {
-            c.surface(area, PANEL, 0x34312e, 12);
-        }
-        c.block(rect(m, 104, 180 + d, 1), CARD, 0);
-        c.block(
-            rect(m + if self.text_panel { 78 } else { 3 }, 103, 65, 2),
-            GOLD,
-            1,
-        );
-        if self.text_panel {
-            if self.notes.captions.is_empty() {
-                c.center(rect(m, 164, 180 + d, 24), "Sin subtítulos", INK, -14);
-                c.center(rect(m, 190, 180 + d, 22), "Ctrl + T para escribir", DIM, 12);
-            }
-            for (i, r) in self.transcript_rows() {
-                let sub = &self.notes.captions[i];
-                let active = (sub.at..sub.end).contains(&self.player.pos);
-                c.block(
-                    r,
-                    if active {
-                        0x293240
-                    } else if self.hover == Some(200 + i) {
-                        LINE
-                    } else {
-                        CARD
-                    },
-                    7,
-                );
-                if active {
-                    c.block(rect(r.left, r.top + 6, 3, 36), GOLD, 1);
-                }
-                c.text(
-                    rect(m + 10, r.top + 2, 162 + d, 18),
-                    &format!("{}   –   {}", clock(sub.at), clock(sub.end)),
-                    if active { GOLD } else { DIM },
-                    11,
-                );
-                c.text(rect(m + 10, r.top + 20, 162 + d, 23), &sub.text, INK, -13);
-            }
-        } else {
-            if self.clips.is_empty() {
-                c.center(rect(m, 168, 180 + d, 28), "Sin clips todavía", DIM, 13);
-            }
-            for (i, cell) in self.media_cells() {
-                let clip = &self.clips[i];
-                let active = i == self.selected;
-                let hover = self.hover == Some(i + 100);
-                let (x, y, w, h) = (
-                    cell.left,
-                    cell.top,
-                    cell.right - cell.left,
-                    cell.bottom - cell.top,
-                );
-                let fill = if active {
-                    0x293240
-                } else if hover {
-                    LINE
-                } else {
-                    CARD
-                };
-                c.block(cell, if active { GOLD } else { fill }, 9);
-                c.block(rect(x + 1, y + 1, w - 2, h - 2), fill, 8);
-                let r = if self.layout.list {
-                    rect(x + 6, y + 9, 65, 37)
-                } else {
-                    let pw = (w - 8).min((h - 28) * 16 / 9);
-                    rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
-                };
-                if clip.video {
-                    c.image(r, &clip.poster, 192, 108);
-                } else if !clip.peaks.is_empty() {
-                    let width = (r.right - r.left) as usize;
-                    for n in (0..width).step_by(3) {
-                        let amp = i32::from(clip.peaks[n * clip.peaks.len() / width]);
-                        let half = (amp * (r.bottom - r.top) / 256).max(1);
-                        c.block(
-                            rect(
-                                r.left + n as i32,
-                                (r.top + r.bottom) / 2 - half,
-                                2,
-                                half * 2,
-                            ),
-                            MINT,
-                            0,
-                        );
-                    }
-                } else {
-                    c.icon(r, "\u{e8d6}", MINT, 20);
-                }
-                let full_name = clip.name();
-                let stem = full_name
-                    .rsplit_once('.')
-                    .map_or(full_name.as_str(), |(s, _)| s);
-                let name = stem
-                    .rsplit_once(" · ")
-                    .filter(|(_, part)| part.starts_with("Toma "))
-                    .map_or(stem, |(_, part)| part);
-                let label = if self.layout.list {
-                    rect(x + 78, y + 6, w - 84, 21)
-                } else {
-                    rect(x + 6, y + h - 24, w - 12, 21)
-                };
-                c.text(label, name, if active { GOLD } else { INK }, -12);
-                let duration = clock(clip.end - clip.start);
-                if self.layout.list {
-                    c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
-                } else {
-                    let badge = rect(r.right - 44, r.bottom - 18, 43, 17);
-                    c.block(badge, BG, 4);
-                    c.center(badge, &duration[..duration.len() - 3], INK, -11);
-                }
+    }
+    fn playhead(&self, c: Canvas) {
+        let (w, h, top) = (self.width, self.height, self.top());
+        let head = self.px(self.player.pos);
+        if head >= LEFT && head < w - 15 {
+            c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
+            c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
+            for j in 0..5 {
+                c.block(rect(head - 5 + j, top - 9 + j, 10 - 2 * j, 1), GOLD, 0);
             }
         }
-        let center = w / 2;
-        if w - 448 - 2 * d > 500 {
-            let aspect = if self.format.size().0 > self.format.size().1 {
-                "16:9"
-            } else {
-                "9:16"
-            };
-            c.block(rect(center - 28, 72, 56, 23), CARD, 6);
-            c.center(rect(center - 28, 72, 56, 23), aspect, INK, -12);
-        }
-        c.icon(rect(239 + d, 68, 23, 33), "\u{e7f4}", DIM, 15);
-        c.text(rect(269 + d, 68, 110, 33), "Visor", INK, -15);
-        let (fw, fh) = self.format.size();
-        c.center(
-            rect(w - 437 - d, 68, 118, 33),
-            &format!("{fw} × {fh}"),
-            DIM,
-            13,
-        );
+    }
+    fn moving(&self, c: Canvas) {
+        let (w, b, d) = (self.width, self.top() - 80, self.side());
         let avail = (w - 476 - 2 * d, b - 162);
         let screen = self.screen();
-        c.block(rect(236 + d, 103, w - 472 - 2 * d, avail.1), 0x0e0d0c, 7);
         if let Some(v) = &self.player.current {
-            c.image(screen, v.frame(self.player.pos), v.w as i32, v.h as i32);
+            self.picture(c, screen, v);
         } else {
             c.center(
                 rect(243 + d, 103 + avail.1 / 2 - 19, w - 486 - 2 * d, 38),
@@ -596,11 +480,204 @@ impl Editor {
             DIM,
             14,
         );
-        if !self.text_panel && !self.detail_only() {
+        if !self.grade.open && !self.text_panel && !self.detail_only() {
             self.outline(c);
         }
         self.subtitle(c, screen);
-        if !self.text_panel && !self.detail_only() {
+    }
+    pub fn draw(&self, c: Canvas) {
+        if self.player.playing
+            && self.player.current.is_some()
+            && !self.focus_view
+            && !self.text_panel
+            && self.zoom == 1
+            && self.library.is_none()
+            && (self.hover.is_none() || self.hover == Some(6))
+            && c.backdrop(|c| self.workspace(c, true)).is_ok()
+        {
+            self.moving(c);
+            self.meter(c);
+            self.playhead(c);
+        } else {
+            self.workspace(c, false)
+        }
+    }
+    fn workspace(&self, c: Canvas, cached: bool) {
+        if self.focus_view {
+            self.focus_player(c);
+            return;
+        }
+        let (w, h, top) = (self.width, self.height, self.top());
+        let b = top - 80;
+        let (m, x, d) = self.columns();
+        c.block(rect(0, 0, w, h), BG, 0);
+        c.block(rect(0, 0, w, 53), 0x1d1513, 0);
+        c.block(rect(0, 52, w, 1), CARD, 0);
+        c.logo(18, 10);
+        c.text(rect(58, 6, 90, 40), "Estudio", INK, -21);
+        for xx in [149, 484, w - 284] {
+            c.block(rect(xx, 16, 1, 22), LINE, 0);
+        }
+        let auto = if self.auto == 0 {
+            "Manual".into()
+        } else {
+            format!("Auto · {} s", self.auto)
+        };
+        let tone = if self.pending_save { GOLD } else { MINT };
+        c.block(rect(608, 23, 7, 7), tone, 4);
+        c.text(rect(624, 10, (w - 994).min(130), 34), &auto, DIM, 12);
+        if !cached {
+            self.meter(c);
+        }
+        for area in [
+            rect(10, 62, 206 + d, b - 67),
+            rect(224 + d, 62, w - 448 - 2 * d, b - 67),
+            rect(w - 216 - d, 62, 206 + d, b - 67),
+        ] {
+            c.surface(area, PANEL, 0x392f29, 12);
+        }
+        self.work_header(c);
+        if self.grade.open {
+            self.grading(c)
+        } else {
+            c.block(rect(m, 104, 180 + d, 1), CARD, 0);
+            c.block(
+                rect(m + if self.text_panel { 78 } else { 3 }, 103, 65, 2),
+                GOLD,
+                1,
+            );
+            if self.text_panel {
+                if self.notes.captions.is_empty() {
+                    c.center(rect(m, 164, 180 + d, 24), "Sin subtítulos", INK, -14);
+                    c.center(rect(m, 190, 180 + d, 22), "Ctrl + T para escribir", DIM, 12);
+                }
+                for (i, r) in self.transcript_rows() {
+                    let sub = &self.notes.captions[i];
+                    let active = (sub.at..sub.end).contains(&self.player.pos);
+                    c.block(
+                        r,
+                        if active {
+                            0x293240
+                        } else if self.hover == Some(200 + i) {
+                            LINE
+                        } else {
+                            CARD
+                        },
+                        7,
+                    );
+                    if active {
+                        c.block(rect(r.left, r.top + 6, 3, 36), GOLD, 1);
+                    }
+                    c.text(
+                        rect(m + 10, r.top + 2, 162 + d, 18),
+                        &format!("{}   –   {}", clock(sub.at), clock(sub.end)),
+                        if active { GOLD } else { DIM },
+                        11,
+                    );
+                    c.text(rect(m + 10, r.top + 20, 162 + d, 23), &sub.text, INK, -13);
+                }
+            } else {
+                if self.clips.is_empty() {
+                    c.center(rect(m, 168, 180 + d, 28), "Sin clips todavía", DIM, 13);
+                }
+                for (i, cell) in self.media_cells() {
+                    let clip = &self.clips[i];
+                    let active = i == self.selected;
+                    let hover = self.hover == Some(i + 100);
+                    let (x, y, w, h) = (
+                        cell.left,
+                        cell.top,
+                        cell.right - cell.left,
+                        cell.bottom - cell.top,
+                    );
+                    let fill = if active {
+                        0x293240
+                    } else if hover {
+                        LINE
+                    } else {
+                        CARD
+                    };
+                    c.block(cell, if active { GOLD } else { fill }, 9);
+                    c.block(rect(x + 1, y + 1, w - 2, h - 2), fill, 8);
+                    let r = if self.layout.list {
+                        rect(x + 6, y + 9, 65, 37)
+                    } else {
+                        let pw = (w - 8).min((h - 28) * 16 / 9);
+                        rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
+                    };
+                    if clip.video {
+                        c.image(r, &clip.poster, 192, 108);
+                    } else if !clip.peaks.is_empty() {
+                        let width = (r.right - r.left) as usize;
+                        for n in (0..width).step_by(3) {
+                            let amp = i32::from(clip.peaks[n * clip.peaks.len() / width]);
+                            let half = (amp * (r.bottom - r.top) / 256).max(1);
+                            c.block(
+                                rect(
+                                    r.left + n as i32,
+                                    (r.top + r.bottom) / 2 - half,
+                                    2,
+                                    half * 2,
+                                ),
+                                MINT,
+                                0,
+                            );
+                        }
+                    } else {
+                        c.icon(r, "\u{e8d6}", MINT, 20);
+                    }
+                    let full_name = clip.name();
+                    let stem = full_name
+                        .rsplit_once('.')
+                        .map_or(full_name.as_str(), |(s, _)| s);
+                    let name = stem
+                        .rsplit_once(" · ")
+                        .filter(|(_, part)| part.starts_with("Toma "))
+                        .map_or(stem, |(_, part)| part);
+                    let label = if self.layout.list {
+                        rect(x + 78, y + 6, w - 84, 21)
+                    } else {
+                        rect(x + 6, y + h - 24, w - 12, 21)
+                    };
+                    c.text(label, name, if active { GOLD } else { INK }, -12);
+                    let duration = clock(clip.end - clip.start);
+                    if self.layout.list {
+                        c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
+                    } else {
+                        let badge = rect(r.right - 44, r.bottom - 18, 43, 17);
+                        c.block(badge, BG, 4);
+                        c.center(badge, &duration[..duration.len() - 3], INK, -11);
+                    }
+                }
+            }
+        }
+        let center = w / 2;
+        if w - 448 - 2 * d > 500 {
+            let aspect = if self.format.size().0 > self.format.size().1 {
+                "16:9"
+            } else {
+                "9:16"
+            };
+            c.block(rect(center - 28, 72, 56, 23), CARD, 6);
+            c.center(rect(center - 28, 72, 56, 23), aspect, INK, -12);
+        }
+        if w >= 1740 {
+            c.icon(rect(239 + d, 68, 23, 33), "\u{e7f4}", DIM, 15);
+            c.text(rect(269 + d, 68, 110, 33), "Visor", INK, -15);
+        }
+        let (fw, fh) = self.format.size();
+        c.center(
+            rect(w - 437 - d, 68, 118, 33),
+            &format!("{fw} × {fh}"),
+            DIM,
+            13,
+        );
+        let avail = (w - 476 - 2 * d, b - 162);
+        c.block(rect(236 + d, 103, w - 472 - 2 * d, avail.1), 0x0e0d0c, 7);
+        if !cached {
+            self.moving(c);
+        }
+        if !self.grade.open && !self.text_panel && !self.detail_only() {
             let section = match self.clips.get(self.selected) {
                 Some(t) if t.video => "Vídeo",
                 Some(_) => "Audio",
@@ -673,13 +750,15 @@ impl Editor {
                 c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
             }
         }
-        self.inspect(c);
+        if !self.grade.open {
+            self.inspect(c);
+        }
         c.block(rect(w / 2 - 26, b - 4, 52, 3), LINE, 1);
-        c.surface(rect(10, b + 1, w - 20, h - b - 30), PANEL, 0x34312e, 12);
-        c.block(rect(11, b + 45, w - 22, h - b - 86), 0x191715, 0);
+        c.surface(rect(10, b + 1, w - 20, h - b - 30), PANEL, 0x392f29, 12);
+        c.block(rect(11, b + 45, w - 22, h - b - 86), 0x17110f, 0);
         for n in 0..((h - top - 28) / ROW) {
             let y = top + n * ROW;
-            c.block(rect(LEFT, y, w - LEFT - 18, ROW - 7), 0x211e1c, 6);
+            c.block(rect(LEFT, y, w - LEFT - 18, ROW - 7), 0x241c18, 6);
             let selected = self
                 .clips
                 .get(self.selected)
@@ -689,7 +768,21 @@ impl Editor {
                 c.block(rect(16, y + 15, 3, 28), GOLD, 2);
             }
         }
-        c.text(rect(25, b + 5, 120, 34), "Montaje", INK, -16);
+        c.text(rect(25, b + 5, 116, 34), "Secuencia", INK, -16);
+        if w >= 1480 {
+            let frame = self.notes.frame(self.player.pos);
+            let fps = self.notes.fps();
+            let stamp = format!(
+                "{:02} : {:02} : {:02} : {:02}",
+                frame / fps / 3600,
+                frame / fps / 60 % 60,
+                frame / fps % 60,
+                frame % fps
+            );
+            if !self.player.playing {
+                c.center(rect(w / 2 + 4, b + 5, 184, 34), &stamp, MINT, -16);
+            }
+        }
         let z = self.zoom_bar();
         let fraction = (self.zoom as f64).ln() / (self.max_zoom().max(2) as f64).ln();
         let knob = (56. * fraction) as i32;
@@ -716,7 +809,7 @@ impl Editor {
                 label,
                 glyph,
             } = button;
-            if (65..=89).contains(&id) {
+            if id >= 3000 || (65..=89).contains(&id) {
                 continue;
             }
             let disabled = matches!(id, 1) && self.undo.is_empty()
@@ -894,11 +987,11 @@ impl Editor {
             }
             let n = end - a;
             let (base, accent) = if !clip.video {
-                (0x383123, MINT)
+                (0x39321c, MINT)
             } else if clip.inset {
-                (0x513752, 0xcbabff)
+                (0x503043, 0xcbabff)
             } else {
-                (0x58392e, LILAC)
+                (0x593727, LILAC)
             };
             c.block(
                 rect(a, y, n, ROW - 7),
@@ -1040,13 +1133,8 @@ impl Editor {
                 13,
             );
         }
-        let head = self.px(self.player.pos);
-        if head >= LEFT && head < w - 15 {
-            c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
-            c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
-            for j in 0..5 {
-                c.block(rect(head - 5 + j, top - 9 + j, 10 - 2 * j, 1), GOLD, 0);
-            }
+        if !cached {
+            self.playhead(c);
         }
         let media_tip = self
             .hover
@@ -1062,6 +1150,12 @@ impl Editor {
                 )
             });
         let tip = match self.hover {
+            Some(3001) => "Color y película   ·   C",
+            Some(3009) => {
+                "Comparar la corrección de color sin alterar la textura ni el archivo final"
+            }
+            Some(3020..=3028) => "Arrastra para ajustar la imagen. Esc cancela el cambio.",
+            Some(3029..=3031) => "Arrastra y suelta para recalcular la textura.",
             Some(18) => "Clips del montaje · Pulsa una miniatura para localizar el fragmento",
             Some(19) => "Revisar el texto y saltar al inicio de cada frase",
             Some(28) => "OpenCode Go · Enviar solo el audio elegido tras tu confirmación",

@@ -5,6 +5,7 @@ use crate::{
     notes::Notes,
 };
 mod edit;
+mod stream;
 use booki_media::{ffmpeg, folder, probe, publish, run};
 pub use edit::*;
 use serde::{Deserialize, Serialize};
@@ -14,6 +15,7 @@ use std::{
     process::Stdio,
     sync::Arc,
 };
+pub use stream::Stream;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -317,7 +319,8 @@ pub fn render_document(
             duration: length(clips),
             fps: notes.fps() as u32,
             burn,
-            grade: notes.grade,
+            grade: &notes.grade,
+            export: true,
             still: false,
             accel: true,
         },
@@ -344,7 +347,12 @@ pub fn render_document(
     let stage = folder(dest.parent().ok_or_else(invalid)?, ".estudio")?;
     let tmp = stage.join("timeline.mp4");
     let srt = stage.join("captions.ass");
+    let table = stage.join("look.cube");
     let result = (|| {
+        if notes.grade.color.enabled() {
+            fs::write(&table, notes.grade.color.cube())?;
+            cmd.current_dir(&stage);
+        }
         if burn {
             let (w, h) = format.size();
             fs::write(&srt, notes.grade.ass(w as _, h as _, &notes.captions))?;
@@ -353,6 +361,7 @@ pub fn render_document(
         run(cmd.arg(&tmp))?;
         publish(&tmp, dest)
     })();
+    let _ = fs::remove_file(table);
     let _ = fs::remove_file(srt);
     let _ = fs::remove_file(tmp);
     let _ = fs::remove_dir(stage);
@@ -391,12 +400,13 @@ fn render_segments(clips: &[Clip]) -> Vec<Clip> {
 }
 
 #[derive(Clone, Copy)]
-struct Pass {
+struct Pass<'a> {
+    export: bool,
     from: u64,
     duration: u64,
     fps: u32,
     burn: bool,
-    grade: Grade,
+    grade: &'a Grade,
     still: bool,
     accel: bool,
 }
@@ -414,6 +424,7 @@ fn compose(
         fps,
         burn,
         grade,
+        export,
         still,
         accel,
     } = pass;
@@ -557,10 +568,31 @@ fn compose(
     if audios > 0 {
         graph.push_str(&format!(";{audio}amix=inputs={audios}:normalize=0:duration=longest,alimiter=limit=0.96:level=0:latency=1,apad[out]"));
     }
+    if grade.glow > 0 {
+        let sigma = (w as f32 / 130.).max(1.);
+        let opacity = grade.glow as f32 * 0.004;
+        graph.push_str(&format!(";[v{layer}]format=gbrp,split[sharp][halo];[halo]lutrgb=r='max(0,val-154)*2.5':g='max(0,val-180)':b=0,gblur=sigma={sigma:.2}[bloom];[sharp][bloom]blend=all_mode=screen:all_opacity={opacity:.3},format=yuv420p[v{}]",layer+1));
+        layer += 1;
+    }
+    if grade.vignette > 0 {
+        let angle = grade.vignette as f32 * 0.009;
+        graph.push_str(&format!(
+            ";[v{layer}]vignette=angle={angle:.3}[v{}]",
+            layer + 1
+        ));
+        layer += 1;
+    }
     if grade.grain > 0 {
         graph.push_str(&format!(
             ";[v{layer}]noise=c0s={}:c0f=t+u[v{}]",
             grade.grain,
+            layer + 1
+        ));
+        layer += 1;
+    }
+    if export && grade.color.enabled() {
+        graph.push_str(&format!(
+            ";[v{layer}]lut3d=file=look.cube:interp=trilinear,format=yuv420p[v{}]",
             layer + 1
         ));
         layer += 1;
@@ -804,7 +836,8 @@ pub fn project_preview(
         duration,
         fps: rate as u32,
         burn: false,
-        grade,
+        grade: &grade,
+        export: false,
         still,
         accel: true,
     };
@@ -845,13 +878,20 @@ pub fn project_preview(
         {
             return Err(invalid());
         }
+        let mut pixels = out.stdout;
+        if grade.color.enabled() {
+            for b in pixels.as_chunks_mut::<4>().0 {
+                let [r, g, blue] = grade.color.rgb([b[2], b[1], b[0]].map(|v| v as f32 / 255.));
+                b[..3].copy_from_slice(&[blue, g, r]);
+            }
+        }
         Ok(Preview {
             rate,
             at,
             end: at + duration,
             w,
             h,
-            pixels: out.stdout,
+            pixels,
             pcm: out.stderr,
         })
     };

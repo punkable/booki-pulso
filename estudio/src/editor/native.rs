@@ -5,6 +5,7 @@ mod brush;
 mod fade;
 #[path = "../../../ui/look.rs"]
 mod look;
+mod playback;
 mod typeface;
 #[path = "../../../ui/vectors.rs"]
 mod vectors;
@@ -29,15 +30,15 @@ use windows::{
 };
 use windows_numerics::Vector2;
 use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::*};
-pub const BG: u32 = 0x100e0d;
-pub const PANEL: u32 = 0x201d1b;
-pub const CARD: u32 = 0x2e2927;
-pub const LINE: u32 = 0x453f3c;
+pub const BG: u32 = 0x110d0a;
+pub const PANEL: u32 = 0x211a17;
+pub const CARD: u32 = 0x322821;
+pub const LINE: u32 = 0x54443a;
 pub const INK: u32 = 0xfbf8f6;
-pub const DIM: u32 = 0xbcb4ad;
-pub const GOLD: u32 = 0x89c4fa;
-pub const MINT: u32 = 0xd9df80;
-pub const LILAC: u32 = 0xfac6bc;
+pub const DIM: u32 = 0xc9bcb4;
+pub const GOLD: u32 = 0xe2eba1;
+pub const MINT: u32 = 0xd7e18a;
+pub const LILAC: u32 = 0xffc8a6;
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -74,6 +75,9 @@ pub struct Renderer {
     fonts: typeface::Fonts,
     images: RefCell<HashMap<(i32, i32, u64), ID2D1Bitmap1>>,
     frame: RefCell<Option<ID2D1Bitmap1>>,
+    effect: RefCell<Option<playback::Effect>>,
+    chrome: RefCell<Option<ID2D1Bitmap1>>,
+    pub fresh: std::cell::Cell<bool>,
     target: Option<ID2D1Bitmap1>,
     chain: Option<IDXGISwapChain1>,
     size: (u32, u32),
@@ -136,6 +140,9 @@ impl Renderer {
                 fonts,
                 images: RefCell::default(),
                 frame: RefCell::default(),
+                effect: Default::default(),
+                chrome: Default::default(),
+                fresh: Default::default(),
                 target: None,
                 size: (0, 0),
             })
@@ -148,6 +155,7 @@ impl Renderer {
         unsafe {
             self.on.SetTarget(None);
             self.target = None;
+            self.chrome.get_mut().take();
             let props = properties(
                 D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
                 D2D1_ALPHA_MODE_IGNORE,
@@ -201,7 +209,7 @@ impl Renderer {
                 if super::window_test::requested() {
                     super::window_test::painted(self.pixels()?);
                 }
-                chain.Present(1, DXGI_PRESENT(0)).ok()?;
+                chain.Present(0, DXGI_PRESENT(0)).ok()?;
             }
         }
         Ok(())

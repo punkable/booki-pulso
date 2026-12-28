@@ -160,6 +160,16 @@ impl Canvas<'_> {
         self.image(rect(x, y, 32, 32), bytes, 32, 32);
     }
     pub fn image(self, r: RECT, bytes: &[u8], w: i32, h: i32) {
+        self.display(r, bytes, w, h, None)
+    }
+    pub fn display(
+        self,
+        r: RECT,
+        bytes: &[u8],
+        w: i32,
+        h: i32,
+        color: Option<&booki_estudio::color::Color>,
+    ) {
         if bytes.len() != (w * h * 4) as usize || r.right <= r.left || r.bottom <= r.top {
             return;
         }
@@ -213,6 +223,22 @@ impl Canvas<'_> {
                     b
                 }
             };
+            if let Some(grade) = color.filter(|c| c.enabled()) {
+                if self.graded(r, &bitmap, grade).is_ok() {
+                    return;
+                }
+                let mut cpu = bytes.to_vec();
+                for px in cpu.as_chunks_mut::<4>().0 {
+                    let [red, g, b] = grade.rgb([px[2], px[1], px[0]].map(|v| v as f32 / 255.));
+                    px[..3].copy_from_slice(&[b, g, red]);
+                }
+                if bitmap
+                    .CopyFromMemory(None, cpu.as_ptr().cast(), stride)
+                    .is_err()
+                {
+                    return;
+                }
+            }
             on.DrawBitmap(
                 &bitmap,
                 Some(&bounds(r)),

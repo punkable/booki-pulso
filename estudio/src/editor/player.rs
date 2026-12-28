@@ -33,6 +33,8 @@ impl Player {
         self.clock = Some(sent);
         let hwnd = hwnd as usize;
         std::thread::spawn(move || {
+            use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
+            let precise = unsafe { timeBeginPeriod(1) } == 0;
             let step = std::time::Duration::from_secs_f64(1. / rate as f64);
             let mut next = Instant::now();
             loop {
@@ -46,6 +48,11 @@ impl Player {
                 }
                 if Instant::now().saturating_duration_since(next) > step {
                     next = Instant::now();
+                }
+            }
+            if precise {
+                unsafe {
+                    timeEndPeriod(1);
                 }
             }
         });
@@ -165,7 +172,7 @@ impl Editor {
         }
     }
     fn request(&mut self, at: u64) {
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = mpsc::sync_channel(1);
         self.player.pending = Some(rx);
         let owner = Arc::new(());
         let ticket = Arc::downgrade(&owner);
@@ -173,7 +180,9 @@ impl Editor {
         let playing = self.player.playing;
         self.player.requested = Some(Instant::now());
         let rate = self.player.rate;
-        let grade = self.notes.grade;
+        let mut grade = self.notes.grade.clone();
+        grade.color = Default::default();
+        let wide = !self.software && (self.focus_view || self.width >= 1440);
         let focus = self.focus_view
             || (self.width >= 1440 && self.transform.is_none() && self.scrub.is_none());
         let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
@@ -183,25 +192,29 @@ impl Editor {
             if ticket.strong_count() == 0 {
                 return;
             }
-            let mode = if playing {
-                View::Stream(rate)
-            } else if focus {
-                View::Inspect
-            } else {
-                View::Frame
-            };
+            if playing {
+                let stream = booki_estudio::timeline::Stream { rate, wide, grade };
+                if let Err(e) = stream.pump(&exe, format, &clips, at, &tx) {
+                    let _ = tx.send(Err(e));
+                }
+                return;
+            }
+            let mode = if focus { View::Inspect } else { View::Frame };
             let _ = tx.send(project_preview(&exe, format, &clips, at, mode, grade));
         });
     }
     pub fn tick(&mut self, hwnd: HWND) {
         let p = &mut self.player;
         let len = length(&self.clips);
-        if let Some(rx) = &p.pending {
+        if p.next.is_none()
+            && let Some(rx) = &p.pending
+        {
             match rx.try_recv() {
                 Ok(Ok(mut v)) => {
                     if p.playing
                         && self.layout.preview == 0
-                        && v.end - v.at >= 900
+                        && p.started.is_some()
+                        && v.end - v.at >= 190
                         && let Some(start) = p.requested.take()
                     {
                         p.slow = if start.elapsed().as_millis() as u64 > (v.end - v.at) * 9 / 10 {
@@ -217,8 +230,10 @@ impl Editor {
                     if let Some(sound) = &p.sound {
                         sound.queue(std::mem::take(&mut v.pcm), v.end - v.at);
                     }
+                    if !p.playing || v.end >= len || v.rate != p.rate {
+                        p.pending = None;
+                    }
                     p.next = Some(v);
-                    p.pending = None;
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 _ => {
@@ -277,7 +292,11 @@ impl Editor {
         };
         p.started = Some(anchor);
         if end < len {
-            self.request(end)
+            if p.pending.is_none() {
+                self.request(end)
+            } else {
+                p.requested = Some(Instant::now())
+            }
         }
     }
 }

@@ -278,7 +278,36 @@ pub(super) fn run(mut ui: Editor) {
             && ui.notes.grade.grain == 6
             && ui.notes.grade.face
                 == booki_estudio::cinema::Type::Editorial));
+        pump_until(|ui| {
+            ui.film.pending.is_none()
+                && ui
+                    .film
+                    .strips
+                    .iter()
+                    .any(|s| s.stride == ui.stride() && !s.frames.is_empty())
+        });
         snap("qhd-text.png");
+        press(3001);
+        press(3004);
+        assert!(check(|ui| ui.grade.open && ui.notes.grade.color.enabled()));
+        press(3029);
+        press(3030);
+        pump_until(|ui| ui.player.ready());
+        assert!(check(
+            |ui| ui.notes.grade.glow > 0 && ui.notes.grade.vignette > 0
+        ));
+        snap("color.png");
+        press(3009);
+        assert!(check(|ui| ui.grade.compare));
+        snap("before.png");
+        press(3009);
+        press(3011);
+        press(3005);
+        snap("rgb.png");
+        press(3032);
+        press(3002);
+        press(75);
+        pump_until(|ui| ui.player.ready());
         press(18);
         press(101);
         assert!(check(|ui| ui.clips[ui.selected].video));
@@ -312,6 +341,18 @@ pub(super) fn run(mut ui: Editor) {
                 && ui.player.current.as_ref().is_some_and(|v| v.rate == 60)
                 && ui.player.measured > 0
                 && ui.player.pos > 3900
+        });
+        check(|ui| {
+            let v = ui.player.current.as_ref().unwrap();
+            println!(
+                "Editor playback: {}x{} stream {} fps, {} fps presented, chunk {} ms",
+                v.w,
+                v.h,
+                v.rate,
+                ui.player.measured,
+                v.end - v.at
+            );
+            true
         });
         snap("qhd-play.png");
         press(6);

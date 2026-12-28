@@ -60,26 +60,36 @@ impl Type {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Grade {
+    pub color: crate::color::Color,
+    pub vignette: u8,
+    pub glow: u8,
+    pub motion: u8,
     pub face: Type,
     pub grain: u8,
     pub size: i8,
     pub lift: u8,
 }
 impl Grade {
-    pub fn valid(self) -> bool {
-        self.grain <= 24 && (-2..=4).contains(&self.size) && self.lift <= 24
+    pub fn valid(&self) -> bool {
+        self.color.valid()
+            && self.vignette <= 100
+            && self.glow <= 100
+            && self.motion <= 2
+            && self.grain <= 24
+            && (-2..=4).contains(&self.size)
+            && self.lift <= 24
     }
-    pub fn em(self, w: i32, h: i32) -> i32 {
+    pub fn em(&self, w: i32, h: i32) -> i32 {
         let base = if h > w { w * 65 / 1000 } else { h * 54 / 1000 };
         (base * (100 + 10 * self.size as i32) / 100).max(10)
     }
-    pub fn bottom(self, w: i32, h: i32) -> i32 {
+    pub fn bottom(&self, w: i32, h: i32) -> i32 {
         h * (if h > w { 15 } else { 7 } + self.lift as i32) / 100
     }
-    pub(crate) fn ass(self, w: i32, h: i32, lines: &[crate::notes::Caption]) -> String {
+    pub(crate) fn ass(&self, w: i32, h: i32, lines: &[crate::notes::Caption]) -> String {
         use std::fmt::Write;
         let font = self.face.family();
         let size = self.em(w, h);

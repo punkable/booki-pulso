@@ -42,6 +42,7 @@ use booki_estudio::{
     timeline::{length, load_document, save_document},
 };
 const ROW: i32 = 66;
+mod grade;
 mod inspector;
 mod monitor;
 mod native;
@@ -64,7 +65,9 @@ fn choose_kind(
 ) -> Option<PathBuf> {
     let initial = folder.map(|d| wide(&d.to_string_lossy()));
     let mut path = [0u16; 32768];
-    let filter = wide(if subtitle {
+    let filter = wide(if subtitle && project {
+        "LUT 3D\0*.cube\0"
+    } else if subtitle {
         "SubRip\0*.srt\0"
     } else if project {
         "Proyecto de Estudio\0*.pulso\0"
@@ -73,7 +76,9 @@ fn choose_kind(
     } else {
         "Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0"
     });
-    let ext = wide(if subtitle {
+    let ext = wide(if subtitle && project {
+        "cube"
+    } else if subtitle {
         "srt"
     } else if project {
         "pulso"
@@ -129,6 +134,7 @@ enum Done {
         u64,
     ),
     Project(Export, Vec<Clip>, Notes),
+    Lut(booki_estudio::color::Color),
     Written,
     Usage(String),
     Cleared,
@@ -160,6 +166,7 @@ struct Editor {
     caption_scroll: usize,
     text_panel: bool,
     effects: bool,
+    grade: grade::Grading,
     focus_view: bool,
     zoom_drag: Option<u64>,
     scroll: usize,
@@ -190,7 +197,8 @@ struct Editor {
 thread_local! {static APP:RefCell<Option<Editor>>=const{RefCell::new(None)};}
 impl Editor {
     fn autosave(&mut self) -> bool {
-        if self.curve_drag.is_some()
+        if self.grade.drag.is_some()
+            || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.drag.is_some()
             || self.auto == 0
@@ -329,12 +337,19 @@ impl Editor {
                 }
             }
             Ok(Ok(Done::Cleared)) => self.status = "Caché de ondas vaciada.",
+            Ok(Ok(Done::Lut(color))) => {
+                self.checkpoint();
+                self.notes.grade.color = color;
+                self.grade.compare = false;
+                self.status = "LUT aplicada. El proyecto guardará una copia compacta de la tabla."
+            }
             Ok(Ok(Done::Written)) => {
                 self.dirty = false;
                 self.status =
                     "Proyecto guardado. Puede incluir rutas locales. Conserva los originales.";
             }
             Ok(Ok(Done::Project(format, clips, notes))) => {
+                self.grade = Default::default();
                 self.notes = notes;
                 self.clips = clips;
                 self.zoom = 1;
@@ -373,12 +388,17 @@ impl Editor {
         }
     }
     fn action(&mut self, hwnd: HWND, id: usize) {
-        if self.curve_drag.is_some()
+        if self.grade.drag.is_some()
+            || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.job.is_some()
             || self.drag.is_some()
             || self.scrub.is_some()
         {
+            return;
+        }
+        if id >= 3000 {
+            self.grade_action(hwnd, id);
             return;
         }
         if id >= 200 {
@@ -430,6 +450,8 @@ impl Editor {
                 return;
             }
             18 | 19 => {
+                self.grade.open = false;
+                self.grade.compare = false;
                 self.text_panel = id == 19;
                 if self.text_panel {
                     self.caption_scroll = self
@@ -588,7 +610,7 @@ impl Editor {
             }
             6 => {
                 if playing {
-                    if self.focus_view {
+                    if self.focus_view || self.width >= 1440 {
                         self.seek(hwnd, self.player.pos, false);
                     } else {
                         self.status = "Pausa"
@@ -701,7 +723,8 @@ impl Editor {
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
-        if self.curve_drag.is_some()
+        if self.grade.drag.is_some()
+            || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.job.is_some()
             || self.drag.is_some()
@@ -725,6 +748,7 @@ impl Editor {
             }
             let (_, panel, delta) = self.columns();
             if !self.text_panel
+                && !self.grade.open
                 && !self.detail_only()
                 && inside(rect(panel, 201, 180 + delta, 11), x, y)
                 && let Some(clip) = self.clips.get(self.selected)
@@ -748,10 +772,15 @@ impl Editor {
                 return;
             }
             if let Some(id) = self.hit(x, y) {
+                if (3020..=3031).contains(&id) {
+                    self.grade_down(hwnd, id, x);
+                    return;
+                }
                 self.action(hwnd, id);
                 return;
             }
             if !self.text_panel
+                && !self.grade.open
                 && !self.detail_only()
                 && (self.grab_curve(hwnd, x, y) || self.grab(hwnd, x, y))
             {
@@ -1090,6 +1119,13 @@ unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> 
     }
 }
 fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool {
+    if !matches!(
+        msg,
+        WM_PAINT | WM_ERASEBKGND | player::TICK | WM_NCHITTEST | WM_SETCURSOR | WM_GETMINMAXINFO
+    ) && let Some(renderer) = &ui.renderer
+    {
+        renderer.fresh.set(false);
+    }
     let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
     let (x, y) = if msg == WM_MOUSEWHEEL {
         (x, y)
@@ -1168,6 +1204,23 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             }
         }
         WM_RBUTTONUP if ui.library.is_some() => return true,
+        WM_MOUSEMOVE if ui.grade.drag.is_some() => ui.move_grade(x),
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.grade.drag.is_some() => {
+            ui.end_grade(hwnd, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL if ui.grade.drag.is_some() => {
+            if msg == WM_KEYDOWN && w == 27 {
+                ui.end_grade(hwnd, false)
+            }
+        }
+        WM_KEYDOWN
+            if w == 67
+                && !ui.focus_view
+                && l & (1 << 30) == 0
+                && unsafe { GetKeyState(17) } >= 0 =>
+        {
+            ui.action(hwnd, 3001)
+        }
         WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL if ui.zoom_drag.is_some() => return true,
         WM_KEYDOWN
             if w == 70
@@ -1412,6 +1465,13 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 ui.player.current.is_some(),
             );
             ui.tick(hwnd);
+            if (before.1 != ui.player.playing
+                || before.2 != ui.status
+                || before.3 != ui.player.current.is_some())
+                && let Some(renderer) = &ui.renderer
+            {
+                renderer.fresh.set(false);
+            }
             if ui.transform.is_none()
                 && before
                     == (
@@ -1472,6 +1532,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         caption_scroll: 0,
         text_panel: false,
         effects: false,
+        grade: Default::default(),
         focus_view: false,
         zoom_drag: None,
         scroll: 0,

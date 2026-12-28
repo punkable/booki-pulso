@@ -261,3 +261,4 @@ impl Export {
 }
 
 pub mod cinema;
+pub mod color;
