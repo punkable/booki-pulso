@@ -338,3 +338,52 @@ impl Clip {
         result
     }
 }
+
+impl Clip {
+    /// Extract the selected audio interval only. Raw PCM carries no media tags.
+    pub fn speech_pcm(&self, exe: &Path) -> io::Result<Vec<u8>> {
+        let duration = self.end.saturating_sub(self.start);
+        if !self.audio || self.gain == 0 || !(1..=crate::speech::MAX_MS).contains(&duration) {
+            return Err(invalid());
+        }
+        let out = ffmpeg(exe)?
+            .args([
+                "-nostdin",
+                "-ss",
+                &format!("{}ms", self.start),
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
+            .arg(&self.path)
+            .args([
+                "-t",
+                &format!("{duration}ms"),
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-sn",
+                "-dn",
+                "-map_metadata",
+                "-1",
+                "-af",
+                &self.filters(),
+                "-ac",
+                "1",
+                "-ar",
+                "16000",
+                "-f",
+                "s16le",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .output()?;
+        if !out.status.success()
+            || out.stdout.is_empty()
+            || out.stdout.len() > duration as usize * 32
+        {
+            return Err(invalid());
+        }
+        Ok(out.stdout)
+    }
+}

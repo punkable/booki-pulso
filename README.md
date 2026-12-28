@@ -114,6 +114,9 @@ Pulsa el botón de detalle junto al zoom para ver las miniaturas del tramo visib
 | Quitar la selección sin desplazar otras capas | Supr |
 | Eliminar ese intervalo de todas las capas y cerrar el hueco tras confirmar | Mayús+Supr |
 | Alternar marca y recorrer marcas | M, [ y ] |
+| Duplicar el fragmento | Ctrl+Mayús+D |
+| Recortar el inicio o el final hasta el cursor | Ctrl+Q o Ctrl+E |
+| Ampliar el visor y volver al montaje | F y Esc |
 | Añadir o editar un subtítulo local | Ctrl+T |
 
 Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y opacidad entre claves. Las marcas, los subtítulos y las claves forman parte del proyecto. El menú de subtítulos importa y guarda SRT. Activa **Incrustar subtítulos en el MP4** en ese menú para hacerlos permanentes en el vídeo. Al cortar una frase se ajustan los tiempos de las capas, las marcas y los subtítulos posteriores. Cada fragmento admite dieciséis claves.
@@ -124,6 +127,12 @@ Arrastra los separadores o intercambia los paneles laterales en la barra superio
 ### Editar desde el visor
 
 Selecciona un vídeo y pulsa **Animar**. Arrastra el centro para moverlo, una esquina para cambiar la escala o el mando circular para girar el fragmento completo. El contorno responde al arrastre. Al soltar se recalcula la imagen. Esc cancela el gesto. El control de interpolación alterna entre lineal, acelerar, frenar y suavizar para todas las claves del fragmento.
+
+### Transcribir con OpenCode Go
+
+Abre Estudio desde Booki, selecciona un clip con sonido y elige **Texto → Transcribir**. Divide primero el clip si quieres compartir solo una parte. La confirmación muestra el intervalo del archivo original y cuántas solicitudes pueden consumir cuota. Estudio procesa hasta diez minutos y envía a Booki únicamente el audio mono de ese intervalo en bloques de hasta 30 segundos. La clave permanece en Booki. Antes de enviar cada bloque, Booki comprueba que el catálogo de Go anuncia compatibilidad con WAV, cero retención y exclusión del entrenamiento para MiMo v2.6 Flash.
+
+Esc detiene los siguientes envíos y descarta la respuesta en curso. No puede retirar el audio ya enviado. Revisa la muestra de texto antes de aceptar. Se reemplazan los subtítulos del intervalo elegido y puedes deshacer con Ctrl+Z. Revisa tiempos y palabras, especialmente entre bloques. La importación, la edición y la exportación de SRT funcionan en local.
 
 ### Voz en el equipo
 

@@ -11,6 +11,10 @@ use std::{
     path::PathBuf,
     ptr::{null, null_mut},
     sync::mpsc::{self, Receiver},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 use windows_sys::Win32::{
     Foundation::*,
@@ -117,6 +121,11 @@ enum Done {
     Saved,
     Played,
     Transcript(Vec<booki_estudio::notes::Caption>),
+    Speech(
+        Result<Vec<booki_estudio::notes::Caption>, &'static str>,
+        u64,
+        u64,
+    ),
     Project(Export, Vec<Clip>, Notes),
     Written,
     Usage(String),
@@ -139,6 +148,7 @@ struct Editor {
     notes: Notes,
     undo: Vec<Revision>,
     redo: Vec<Revision>,
+    speech_cancel: Option<Arc<AtomicBool>>,
     job: Option<Receiver<io::Result<Done>>>,
     transform: Option<stage::Transform>,
     drag: Option<Drag>,
@@ -269,8 +279,16 @@ impl Editor {
         let Some(rx) = self.job.as_ref() else {
             return;
         };
-        match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
+        let result = rx.try_recv();
+        if matches!(result, Err(mpsc::TryRecvError::Empty)) {
+            return;
+        }
+        let cancelled = self
+            .speech_cancel
+            .take()
+            .is_some_and(|c| c.load(Ordering::Relaxed));
+        match result {
+            _ if cancelled => self.status = "Transcripción cancelada. Se conservan tus subtítulos.",
             Ok(Ok(Done::Clip(clip))) => {
                 self.checkpoint();
                 self.selected = self.clips.len();
@@ -326,6 +344,8 @@ impl Editor {
                 self.pending_save = false;
                 self.seek(hwnd, 0, false);
             }
+            Ok(Ok(Done::Speech(Ok(lines), a, b))) => self.review_speech(hwnd, lines, a, b),
+            Ok(Ok(Done::Speech(Err(reason), _, _))) => self.status = reason,
             Ok(Ok(Done::Transcript(captions))) => {
                 self.checkpoint();
                 self.notes.captions = captions;
@@ -388,6 +408,10 @@ impl Editor {
                         .partition_point(|s| s.end <= self.player.pos)
                         .min(self.notes.captions.len().saturating_sub(1));
                 }
+                return;
+            }
+            28 => {
+                self.speech(hwnd);
                 return;
             }
             26 => {
@@ -1030,6 +1054,17 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             return true;
         }
         WM_SIZE => ui.schedule(hwnd),
+        WM_KEYDOWN if w == 27 && ui.speech_cancel.is_some() => {
+            if let Some(cancel) = &ui.speech_cancel {
+                cancel.store(true, Ordering::Relaxed);
+                ui.status = "Cancelando. Se descartará la respuesta en curso.";
+            }
+        }
+        WM_KEYDOWN | WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL
+            if ui.speech_cancel.is_some() =>
+        {
+            return true;
+        }
         WM_TIMER if w == 8 => {
             if let Some(lib) = &mut ui.library {
                 lib.poll(hwnd);
@@ -1337,6 +1372,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         clips: vec![],
         undo: vec![],
         redo: vec![],
+        speech_cancel: None,
         job: None,
         transform: None,
         drag: None,

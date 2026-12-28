@@ -148,6 +148,8 @@ pub(super) fn run(mut ui: Editor) {
                 .expect("resized frame");
             super::pictures::png(file, w, h, &frame);
         };
+        click(hwnd, 39, top + ROW + 21);
+        assert!(check(|ui| ui.clips[ui.selected].audio));
         click(hwnd, 242, top - 138);
         click(hwnd, 125, 84);
         click(hwnd, 65, 224);

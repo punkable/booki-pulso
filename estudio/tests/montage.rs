@@ -136,6 +136,9 @@ fn synthetic_montage() {
         .drag(Handle::Left, 200)
         .drag(Handle::Right, -300)
         .drag(Handle::Volume, -40);
+    let pcm = sound.speech_pcm(&exe).unwrap();
+    assert!(pcm.len() <= 48000 && pcm.len() > 47000);
+    assert!(sound.drag(Handle::Volume, -200).speech_pcm(&exe).is_err());
     let audition = sound.audition(&exe).unwrap();
     assert!(audition.len() <= 384000 && audition.iter().any(|&v| v != 0));
     assert!(

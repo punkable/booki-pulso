@@ -2,6 +2,116 @@ use super::*;
 use booki_estudio::timeline::ripple;
 
 impl Editor {
+    pub fn speech(&mut self, hwnd: HWND) {
+        use booki_estudio::speech;
+        let Some(clip) = self
+            .clips
+            .get(self.selected)
+            .filter(|c| c.audio && c.gain > 0)
+            .cloned()
+        else {
+            self.status = "Selecciona un fragmento con audio y volumen mayor que cero.";
+            return;
+        };
+        let duration = clip.end - clip.start;
+        if duration > speech::MAX_MS {
+            self.status = "Selecciona hasta 10 minutos. Usa Dividir para elegir el fragmento.";
+            return;
+        }
+        if std::env::var("BOOKI_SPEECH_PIPE").as_deref() != Ok("1") {
+            self.status = "Abre el editor desde una versión compatible de Booki.";
+            return;
+        }
+        self.player.pause(hwnd);
+        let ask = format!(
+            "Se enviará a OpenCode Go (MiMo v2.6 Flash) solo el audio seleccionado.\n\n{}\nPista {} · Del segundo {:.3} al {:.3} del archivo\nDuración {:.3} s · Hasta {} solicitudes con cargo a tu cuota.\n\nSe excluyen imágenes, nombres de archivo y otras pistas. Podrás revisar el texto antes de aplicarlo. ¿Enviar el audio?",
+            clip.name(),
+            clip.track.unwrap_or(0) + 1,
+            clip.start as f64 / 1000.,
+            clip.end as f64 / 1000.,
+            duration as f64 / 1000.,
+            duration.div_ceil(30000)
+        );
+        if unsafe {
+            MessageBoxW(
+                hwnd,
+                wide(&ask).as_ptr(),
+                wide("Transcribir con OpenCode Go").as_ptr(),
+                MB_YESNO | MB_DEFBUTTON2,
+            )
+        } != IDYES
+        {
+            return;
+        }
+        let exe = self.exe.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.speech_cancel = Some(cancel.clone());
+        self.status = "Transcribiendo con OpenCode Go… Esc para detener los envíos restantes.";
+        self.job(hwnd, move || {
+            let result = clip
+                .speech_pcm(&exe)
+                .map_err(|_| "No se pudo aislar el audio elegido.")
+                .and_then(|pcm| {
+                    speech::request(
+                        &pcm,
+                        clip.at,
+                        &cancel,
+                        io::stdout().lock(),
+                        io::stdin().lock(),
+                    )
+                });
+            Ok(Done::Speech(result, clip.at, clip.finish()))
+        });
+    }
+    pub fn review_speech(
+        &mut self,
+        hwnd: HWND,
+        lines: Vec<booki_estudio::notes::Caption>,
+        a: u64,
+        b: u64,
+    ) {
+        let mut message = format!("OpenCode Go propuso {} subtítulos.\n\n", lines.len());
+        for s in lines.iter().take(5) {
+            message.push_str(&format!(
+                "{:.2} s    {}\n",
+                s.at as f64 / 1000.,
+                s.text.chars().take(90).collect::<String>()
+            ));
+        }
+        if lines.len() > 5 {
+            message.push_str("…\n");
+        }
+        message.push_str("\n¿Sustituir los subtítulos de este intervalo? Se conservan los demás. Puedes deshacer con Ctrl + Z.");
+        match booki_estudio::speech::merge(&self.notes, lines, a, b) {
+            Ok(captions) => {
+                if unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&message).as_ptr(),
+                        wide("Revisar transcripción").as_ptr(),
+                        MB_YESNO | MB_DEFBUTTON2,
+                    )
+                } == IDYES
+                {
+                    self.checkpoint();
+                    self.notes.captions = captions;
+                    self.text_panel = true;
+                    self.caption_scroll = self
+                        .notes
+                        .captions
+                        .iter()
+                        .position(|s| s.at >= a)
+                        .unwrap_or(0);
+                    self.seek(hwnd, a, false);
+                    self.status = "Subtítulos aplicados. Revisa las frases y sus tiempos.";
+                } else {
+                    self.status = "Propuesta descartada. Se conserva el texto anterior.";
+                }
+            }
+            Err(s) => self.status = s,
+        }
+    }
+
     pub fn changed(&mut self, hwnd: HWND) {
         self.fit();
         self.seek(hwnd, self.player.pos, false);
@@ -32,7 +142,10 @@ impl Editor {
                 );
             }
             if self.clips.get(self.selected).is_some_and(|c| c.audio) {
-                put(7, "Transcribir este clip en el equipo…");
+                put(8, "Transcribir con OpenCode Go…");
+                if booki_estudio::notes::local_model().is_some() {
+                    put(7, "Transcribir en el equipo con Whisper…");
+                }
             }
             if selected.is_some() {
                 put(3, "Eliminar solo el subtítulo actual");
@@ -80,6 +193,7 @@ impl Editor {
                     "Subtítulos solo en el proyecto."
                 };
             }
+            8 => self.speech(hwnd),
             7 => {
                 let Some((cli, model)) = booki_estudio::notes::local_model() else {
                     self.status = "Configura BOOKI_WHISPER_CLI y BOOKI_WHISPER_MODEL para transcribir localmente.";

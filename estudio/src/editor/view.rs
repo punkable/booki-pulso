@@ -156,12 +156,13 @@ impl Editor {
                 "\u{e81c}",
             );
         } else {
-            put(26, rect(m, 113, 180 + d, 34), "Añadir o editar", "\u{e710}");
+            put(28, rect(m, 113, 140 + d, 34), "Transcribir", "\u{e8d6}");
+            put(26, rect(m + 146 + d, 113, 34, 34), "", "\u{e710}");
             put(27, rect(m, b - 42, 180 + d, 29), "Incluir en MP4", "");
         }
         put(16, rect(490, 10, 98, 34), "Tomas", "\u{e8b9}");
-        put(4, rect(164, 10, 84, 34), "Abrir", "\u{e8e5}");
-        put(5, rect(250, 10, 125, 34), "Guardar como", "\u{e74e}");
+        put(4, rect(164, 10, 74, 34), "Abrir", "\u{e8e5}");
+        put(5, rect(238, 10, 137, 34), "Guardar como", "\u{e74e}");
         put(14, rect(375, 10, 110, 34), "Recientes", "\u{e823}");
         put(7, rect(w - 278, 10, 110, 34), "Espacio", "\u{eda2}");
         put(3, rect(w - 158, 9, 142, 36), "Exportar MP4", "\u{e898}");
@@ -731,7 +732,7 @@ impl Editor {
                 1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 | 25 | 30..=38 | 55..=59
             );
             if !flat || self.hover == Some(id) || active {
-                if matches!(id, 0 | 26) && self.hover != Some(0) {
+                if matches!(id, 0 | 28) && self.hover != Some(id) {
                     c.surface(r, 0x2a3039, 0x3d5063, 9);
                 } else {
                     c.block(
@@ -760,7 +761,7 @@ impl Editor {
                 c.icon(
                     rect(r.left, r.top, 35, r.bottom - r.top),
                     glyph,
-                    if matches!(id, 0 | 26) { GOLD } else { fg },
+                    if matches!(id, 0 | 28) { GOLD } else { fg },
                     14,
                 );
                 c.text(
@@ -1003,6 +1004,7 @@ impl Editor {
         let tip = match self.hover {
             Some(18) => "Clips del montaje · Pulsa una miniatura para localizar el fragmento",
             Some(19) => "Revisar el texto y saltar al inicio de cada frase",
+            Some(28) => "OpenCode Go · Enviar solo el audio elegido tras tu confirmación",
             Some(26) => "Añadir o editar el subtítulo en el cursor    ·    Ctrl + T",
             Some(27) => "Incluir los subtítulos en el vídeo exportado",
             Some(55) => "Duplicar al final de la pista    ·    Ctrl + Mayús + D",
