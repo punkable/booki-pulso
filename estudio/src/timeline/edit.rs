@@ -14,6 +14,40 @@ pub struct Key {
     pub y: i32,
     pub alpha: i32,
 }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub enum Curve {
+    #[default]
+    Linear,
+    EaseIn,
+    EaseOut,
+    Smooth,
+}
+impl Curve {
+    pub fn next(self) -> Self {
+        match self {
+            Self::Linear => Self::EaseIn,
+            Self::EaseIn => Self::EaseOut,
+            Self::EaseOut => Self::Smooth,
+            Self::Smooth => Self::Linear,
+        }
+    }
+    fn sample(self, v: f64) -> f64 {
+        match self {
+            Self::Linear => v,
+            Self::EaseIn => v * v,
+            Self::EaseOut => v * (2. - v),
+            Self::Smooth => v * v * (3. - 2. * v),
+        }
+    }
+    fn expression(self, v: &str) -> String {
+        match self {
+            Self::Linear => v.to_string(),
+            Self::EaseIn => format!("pow({v},2)"),
+            Self::EaseOut => format!("(1-pow(1-{v},2))"),
+            Self::Smooth => format!("(pow({v},2)*(3-2*{v}))"),
+        }
+    }
+}
 impl Clip {
     pub fn split(&self, pos: u64) -> Option<(Self, Self)> {
         if pos < self.at + MIN || pos + MIN > self.finish() {
@@ -47,7 +81,8 @@ impl Clip {
             if a.ms == b.ms {
                 u
             } else {
-                u + ((v - u) as f64 * (ms - a.ms) as f64 / (b.ms - a.ms) as f64).round() as i32
+                u + ((v - u) as f64 * self.curve.sample((ms - a.ms) as f64 / (b.ms - a.ms) as f64))
+                    .round() as i32
             }
         };
         value.zoom = mix(a.zoom, b.zoom);
@@ -65,7 +100,9 @@ impl Clip {
         true
     }
     pub(super) fn valid_keys(&self) -> bool {
-        self.keys.len() <= 16
+        (-180..=180).contains(&self.angle)
+            && self.track.is_none_or(|v| usize::from(v) < MAX)
+            && self.keys.len() <= 16
             && self.keys.windows(2).all(|p| p[0].ms < p[1].ms)
             && self.keys.iter().all(|k| {
                 k.ms < self.duration
@@ -81,12 +118,13 @@ impl Clip {
             let (a, b) = (&pair[0], &pair[1]);
             let delta = field(b) - field(a);
             if delta != 0 {
-                result.push_str(&format!(
-                    "+({delta})*clip((({t})*1000+{}-{})/{},0,1)",
+                let v = format!(
+                    "clip((({t})*1000+{}-{})/{},0,1)",
                     self.start,
                     a.ms,
                     b.ms - a.ms
-                ));
+                );
+                result.push_str(&format!("+({delta})*{}", self.curve.expression(&v)));
             }
         }
         result
@@ -116,6 +154,12 @@ impl Clip {
                 );
             }
         }
+        if self.angle != 0 {
+            filters += &format!(
+                "format=yuva420p,rotate={0}*PI/180:ow='rotw({0}*PI/180)':oh='roth({0}*PI/180)':c=none,",
+                self.angle
+            );
+        }
         (filters, format!("x='{x}':y='{y}'"))
     }
     pub fn filmstrip(
@@ -125,7 +169,22 @@ impl Clip {
         stride: u64,
         count: usize,
     ) -> io::Result<Vec<u8>> {
-        if !self.video || start >= self.duration || stride == 0 || !(1..=64).contains(&count) {
+        self.strip_at(exe, start, stride, count, 30)
+    }
+    pub fn strip_at(
+        &self,
+        exe: &Path,
+        start: u64,
+        stride: u64,
+        count: usize,
+        fps: u64,
+    ) -> io::Result<Vec<u8>> {
+        if !matches!(fps, 30 | 60)
+            || !self.video
+            || start >= self.duration
+            || stride == 0
+            || !(1..=64).contains(&count)
+        {
             return Err(invalid());
         }
         let mut cmd = ffmpeg(exe)?;
@@ -141,7 +200,7 @@ impl Clip {
         ])
         .arg(&self.path);
         let filters = format!(
-            "fps=30/{stride}:round=up,scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2"
+            "fps={fps}/{stride}:round=up,scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2"
         );
         let out = cmd
             .args([
@@ -191,4 +250,74 @@ pub fn ripple(clips: &[Clip], a: u64, b: u64) -> Option<Vec<Clip>> {
         }
     }
     (next.len() <= MAX).then_some(next)
+}
+
+impl Clip {
+    pub fn transcribe(
+        &self,
+        exe: &Path,
+        cli: &Path,
+        model: &Path,
+    ) -> io::Result<Vec<crate::notes::Caption>> {
+        if !self.audio || !cli.is_absolute() || !model.is_absolute() {
+            return Err(invalid());
+        }
+        let root = folder(&std::env::temp_dir(), "estudio-voz")?;
+        let wav = root.join("clip.wav");
+        let srt = root.join("clip.srt");
+        let result = (|| {
+            run(ffmpeg(exe)?
+                .args([
+                    "-nostdin",
+                    "-ss",
+                    &format!("{}ms", self.start),
+                    "-protocol_whitelist",
+                    "file",
+                    "-i",
+                ])
+                .arg(&self.path)
+                .args([
+                    "-t",
+                    &format!("{}ms", self.end - self.start),
+                    "-vn",
+                    "-map_metadata",
+                    "-1",
+                    "-ar",
+                    "16000",
+                    "-ac",
+                    "1",
+                    "-c:a",
+                    "pcm_s16le",
+                ])
+                .arg(&wav))?;
+            let mut cmd = std::process::Command::new(cli);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x08000000);
+            }
+            run(cmd
+                .current_dir(&root)
+                .arg("-m")
+                .arg(model)
+                .args(["-l", "auto", "-osrt", "-of", "clip", "-f", "clip.wav"])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()))?;
+            let mut captions = Notes::read(&srt)?;
+            captions.retain_mut(|s| {
+                s.at += self.at;
+                s.end = (s.end + self.at).min(self.finish());
+                s.at < s.end
+            });
+            if captions.is_empty() {
+                return Err(invalid());
+            }
+            Ok(captions)
+        })();
+        let _ = fs::remove_file(wav);
+        let _ = fs::remove_file(srt);
+        let _ = fs::remove_dir(root);
+        result
+    }
 }

@@ -81,7 +81,7 @@ use native::*;
 use windows_sys::Win32::Graphics::Dwm::*;
 const ENGINE: RECT = rect(342, 19, 282, 32);
 const START: RECT = rect(610, 432, 190, 44);
-const REFRESH: RECT = rect(276, 90, 36, 34);
+const REFRESH: RECT = rect(276, 94, 36, 34);
 const SCREEN: RECT = rect(358, 110, 416, 234);
 fn thumbnail(hwnd: HWND, p: &mut Picker) {
     unsafe {
@@ -120,43 +120,49 @@ fn paint(dc: HDC, p: &Picker) {
     c.block(rect(0, 0, 824, 500), BG, 0);
     c.logo(25, 19);
     c.text(rect(66, 14, 90, 40), "Pulso", INK, -22);
-    c.text(rect(135, 14, 150, 40), "Vídeo por Booki", DIM, 14);
+    c.text(rect(144, 14, 156, 40), "Vídeo por Booki", DIM, 13);
     if p.available {
-        c.block(ENGINE, if p.wgc { 0x3a3930 } else { CARD }, 9);
-        c.icon(
-            rect(345, 19, 34, 32),
-            if p.wgc { "\u{e73e}" } else { "\u{e739}" },
-            if p.wgc { MINT } else { DIM },
-            14,
-        );
+        c.surface(ENGINE, CARD, LINE, 16);
+        c.switch(355, 26, p.wgc);
         c.text(
-            rect(381, 19, 240, 32),
-            "Windows Graphics Capture · Beta",
+            rect(399, 19, 211, 32),
+            "Captura de Windows · Beta",
             INK,
-            -14,
+            -13,
         );
     }
-    c.block(rect(641, 19, 159, 32), PANEL, 16);
+    c.block(rect(641, 19, 159, 32), 0x2e2d20, 16);
     c.block(rect(655, 31, 8, 8), MINT, 4);
-    c.text(rect(674, 19, 120, 32), "Preparar captura", INK, -14);
+    c.center(
+        rect(669, 19, 124, 32),
+        if p.selected.is_some() {
+            "En espera"
+        } else {
+            "Elige una fuente"
+        },
+        MINT,
+        -13,
+    );
     c.block(rect(24, 69, 776, 1), CARD, 0);
-    c.text(rect(24, 86, 237, 39), "Ventana o juego", INK, -19);
-    c.block(REFRESH, if p.hover == Some(6) { LINE } else { PANEL }, 8);
+    c.surface(rect(12, 89, 313, 315), PANEL, LINE, 16);
+    c.text(rect(29, 86, 237, 44), "Ventana o juego", INK, -17);
+    c.block(REFRESH, if p.hover == Some(6) { LINE } else { CARD }, 8);
     c.icon(REFRESH, "\u{e72c}", DIM, 16);
     for (i, (_, title)) in p.rows.iter().enumerate().skip(p.scroll).take(6) {
         let n = i - p.scroll;
         let y = 139 + n as i32 * 44;
         let on = Some(i) == p.selected;
-        c.block(
+        c.surface(
             rect(24, y, 288, 39),
             if on {
-                0x27303d
+                0x26303d
             } else if p.hover == Some(n) {
                 CARD
             } else {
-                PANEL
+                0x262321
             },
-            8,
+            if on { 0x536f94 } else { CARD },
+            10,
         );
         c.icon(
             rect(29, y, 38, 39),
@@ -195,7 +201,7 @@ fn paint(dc: HDC, p: &Picker) {
             1,
         );
     }
-    c.block(rect(332, 89, 468, 315), PANEL, 14);
+    c.surface(rect(332, 89, 468, 315), PANEL, LINE, 16);
     c.block(SCREEN, 0x100e0c, 0);
     if p.thumb == 0 {
         c.icon(rect(540, 183, 52, 44), "\u{e7f4}", LILAC, 29);
@@ -219,9 +225,10 @@ fn paint(dc: HDC, p: &Picker) {
         .and_then(|i| p.rows.get(i))
         .map_or("Sin selección", |r| &r.1);
     c.text(rect(357, 353, 239, 38), name, INK, -15);
-    c.center(rect(592, 354, 182, 36), &p.quality, GOLD, -14);
+    c.block(rect(610, 358, 164, 29), CARD, 14);
+    c.center(rect(610, 358, 164, 29), &p.quality, GOLD, -13);
     c.icon(
-        rect(22, 428, 22, 25),
+        rect(13, 427, 36, 28),
         if p.silent { "\u{e74f}" } else { "\u{e767}" },
         GOLD,
         16,
@@ -247,11 +254,11 @@ fn paint(dc: HDC, p: &Picker) {
         } else {
             GOLD
         },
-        11,
+        22,
     );
     c.block(rect(640, 447, 14, 14), if active { BG } else { DIM }, 7);
     c.text(
-        rect(666, 432, 126, 44),
+        rect(663, 432, 130, 44),
         "Iniciar captura",
         if active { BG } else { DIM },
         -15,

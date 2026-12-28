@@ -76,10 +76,15 @@ fn synthetic_montage() {
     });
     assert_eq!(animated.key(500).alpha, 80);
     let format = Export::vertical(Resolution::FullHd);
-    let layer = animated.drag(Handle::Right, -1000);
+    let mut layer = animated.drag(Handle::Right, -1000);
+    layer.angle = 12;
+    layer.curve = booki_estudio::timeline::Curve::Smooth;
+    assert_eq!(layer.key(250).alpha, 94);
     let document = dir.join("keys.pulso");
     let notes = booki_estudio::notes::Notes {
         marks: vec![100],
+        sixty: true,
+        burn: true,
         captions: vec![booki_estudio::notes::Caption {
             at: 0,
             end: 800,
@@ -94,7 +99,30 @@ fn synthetic_montage() {
     assert_eq!(notes.marks, [100]);
     let av = preview(&exe, format, std::slice::from_ref(&layer), 0).unwrap();
     assert_ne!(av.frame(0), av.frame(700));
-    render(&exe, &dir.join("animated.mp4"), format, &[layer]).unwrap();
+    for n in 0..600 {
+        assert_eq!(notes.frame(notes.time(n)), n);
+    }
+    let animated = dir.join("animated.mp4");
+    booki_estudio::timeline::render_document(&exe, &animated, format, &[layer], &notes).unwrap();
+    let count = Command::new(exe.with_file_name(if cfg!(windows) {
+        "ffprobe.exe"
+    } else {
+        "ffprobe"
+    }))
+    .args([
+        "-v",
+        "error",
+        "-select_streams",
+        "v:0",
+        "-show_entries",
+        "stream=nb_frames",
+        "-of",
+        "csv=p=0",
+    ])
+    .arg(&animated)
+    .output()
+    .unwrap();
+    assert_eq!(String::from_utf8_lossy(&count.stdout).trim(), "60");
     assert!(base.waveform(&exe).unwrap().iter().any(|v| *v > 0));
     let mut sound = base
         .detach()

@@ -37,17 +37,21 @@ impl Editor {
             return;
         }
         let stride = self.stride();
+        let fps = self.notes.fps();
+        let frame = move |ms: u64| (ms * fps + 500) / 1000;
+        let time = move |i: u64| i * 1000 / fps;
         let origin = frame(self.origin());
         let last = frame(self.origin() + self.span / self.zoom) + 1;
         let rows = ((self.height - self.top()) / ROW + 1).max(0) as usize;
         let work = self
             .clips
             .iter()
-            .cloned()
             .enumerate()
-            .skip(self.scroll)
-            .take(rows)
-            .filter(|(_, c)| c.video)
+            .filter(|(_, c)| {
+                c.video
+                    && (self.scroll..self.scroll + rows).contains(&(c.track.unwrap_or(0) as usize))
+            })
+            .map(|(i, c)| (i, c.clone()))
             .collect::<Vec<_>>();
         let exe = self.exe.clone();
         let (tx, rx) = mpsc::channel();
@@ -74,14 +78,14 @@ impl Editor {
                 }
                 let count = (end - at - first).div_ceil(stride).min(64) as usize;
                 let start = clip.start + time(first);
-                let frames = if stride > 30 {
+                let frames = if stride > fps {
                     let mut thumbnails = vec![];
                     for k in 0..count.min(12) {
                         if ticket.strong_count() == 0 {
                             return;
                         }
                         if let Ok(bytes) =
-                            clip.filmstrip(&exe, start + time(k as u64 * stride), 1, 1)
+                            clip.strip_at(&exe, start + time(k as u64 * stride), 1, 1, fps)
                         {
                             thumbnails.extend(bytes)
                         } else {
@@ -90,7 +94,7 @@ impl Editor {
                     }
                     thumbnails
                 } else {
-                    clip.filmstrip(&exe, start, stride, count)
+                    clip.strip_at(&exe, start, stride, count, fps)
                         .unwrap_or_default()
                 };
                 result.push(Strip {
@@ -106,9 +110,9 @@ impl Editor {
         });
     }
     pub fn stride(&self) -> u64 {
-        let step = (1.8 / self.scale()).ceil() as u64;
-        if step > 30 {
-            step.max((self.span / self.zoom).div_ceil(360))
+        let step = (0.06 * self.notes.fps() as f64 / self.scale()).ceil() as u64;
+        if step > self.notes.fps() {
+            step.max((self.span / self.zoom).div_ceil(12000 / self.notes.fps()))
         } else {
             step.max(1)
         }
@@ -136,8 +140,8 @@ impl Editor {
             .enumerate()
         {
             let f = strip.begin + strip.stride * j as u64;
-            let x = self.px(clip.at + time(f));
-            let right = self.px(clip.at + time(f + strip.stride));
+            let x = self.px(clip.at + self.notes.time(f));
+            let right = self.px(clip.at + self.notes.time(f + strip.stride));
             if right < LEFT || x > self.width {
                 continue;
             }

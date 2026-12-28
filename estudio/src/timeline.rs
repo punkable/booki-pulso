@@ -16,6 +16,12 @@ use std::{
 pub struct Clip {
     path: PathBuf,
     duration: u64,
+    #[serde(default)]
+    pub track: Option<u8>,
+    #[serde(default)]
+    pub angle: i32,
+    #[serde(default)]
+    pub curve: Curve,
     pub at: u64,
     pub start: u64,
     pub end: u64,
@@ -43,8 +49,8 @@ pub enum Handle {
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidInput.into()
 }
-const MIN: u64 = 33;
-pub const MAX: usize = 12;
+const MIN: u64 = 16;
+pub const MAX: usize = 48;
 
 impl Clip {
     pub fn open(exe: &Path, path: &Path, inset: bool) -> io::Result<Self> {
@@ -79,6 +85,9 @@ impl Clip {
         Ok(Self {
             path,
             duration,
+            track: None,
+            angle: 0,
+            curve: Curve::default(),
             at: 0,
             start: 0,
             end: duration,
@@ -190,6 +199,7 @@ impl Clip {
         }
         let mut audio = self.clone();
         audio.video = false;
+        audio.track = None;
         audio.keys.clear();
         self.audio = false;
         Some(audio)
@@ -228,7 +238,18 @@ impl Clip {
     }
 }
 pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Result<()> {
-    if clips.is_empty()
+    render_document(exe, dest, format, clips, &Notes::default())
+}
+pub fn render_document(
+    exe: &Path,
+    dest: &Path,
+    format: Export,
+    clips: &[Clip],
+    notes: &Notes,
+) -> io::Result<()> {
+    let burn = notes.burn && !notes.captions.is_empty();
+    if !notes.valid()
+        || clips.is_empty()
         || clips.len() > MAX
         || !clips.iter().any(|c| c.video)
         || dest.exists()
@@ -246,7 +267,15 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
     }) {
         return Err(invalid());
     }
-    let (mut cmd, audios) = compose(exe, format, clips, format.size(), length(clips), 30)?;
+    let (mut cmd, audios) = compose(
+        exe,
+        format,
+        clips,
+        format.size(),
+        length(clips),
+        notes.fps() as u32,
+        burn,
+    )?;
     let duration = length(clips);
     if audios > 0 {
         cmd.args(["-map", "[out]", "-c:a", "aac", "-b:a", "192k"]);
@@ -259,11 +288,25 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
         "-map_chapters",
         "-1",
     ])
-    .args(booki_media::encoder(exe, format.size(), "30", false))
+    .args(booki_media::encoder(
+        exe,
+        format.size(),
+        &notes.fps().to_string(),
+        false,
+    ))
     .args(["-pix_fmt", "yuv420p", "-movflags", "+faststart"]);
     let stage = folder(dest.parent().ok_or_else(invalid)?, ".estudio")?;
     let tmp = stage.join("timeline.mp4");
-    let result = run(cmd.arg(&tmp)).and_then(|_| publish(&tmp, dest));
+    let srt = stage.join("captions.srt");
+    let result = (|| {
+        if burn {
+            notes.write(&srt)?;
+            cmd.current_dir(&stage);
+        }
+        run(cmd.arg(&tmp))?;
+        publish(&tmp, dest)
+    })();
+    let _ = fs::remove_file(srt);
     let _ = fs::remove_file(tmp);
     let _ = fs::remove_dir(stage);
     result
@@ -278,6 +321,7 @@ fn compose(
     (w, h): (u32, u32),
     duration: u64,
     fps: u32,
+    burn: bool,
 ) -> io::Result<(std::process::Command, usize)> {
     let mut cmd = ffmpeg(exe)?;
     cmd.args(["-nostdin", "-filter_complex_threads", "2"]);
@@ -285,8 +329,12 @@ fn compose(
     let mut audio = String::new();
     let mut audios = 0;
     let mut layer = 0;
-    for (i, c) in clips.iter().enumerate() {
+    let mut order: Vec<_> = clips.iter().enumerate().collect();
+    order.sort_by_key(|(i, c)| c.track.map_or(*i, usize::from));
+    for (i, (_, c)) in order.into_iter().enumerate() {
         cmd.args([
+            "-threads",
+            "2",
             "-ss",
             &format!("{}ms", c.start),
             "-t",
@@ -331,7 +379,15 @@ fn compose(
     if audios > 0 {
         graph.push_str(&format!(";{audio}amix=inputs={audios}:normalize=0:duration=longest,alimiter=limit=0.96:level=0:latency=1,apad[out]"));
     }
-    cmd.args(["-filter_complex", &graph, "-map", &format!("[v{layer}]")]);
+    if burn {
+        graph.push_str(&format!(";[v{layer}]subtitles=filename=captions.srt:force_style='FontSize=17,Outline=1,MarginV=16'[captioned]"));
+    }
+    let output = if burn {
+        "[captioned]".into()
+    } else {
+        format!("[v{layer}]")
+    };
+    cmd.args(["-filter_complex", &graph, "-map", &output]);
     Ok((cmd, audios))
 }
 
@@ -552,7 +608,7 @@ fn decode(
         layer.end = c.end.min(layer.start + duration - layer.at);
         active.push(layer)
     }
-    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, rate as u32)?;
+    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, rate as u32, false)?;
     let t = format!("{duration}ms");
     cmd.args([
         "-loglevel",
@@ -600,6 +656,9 @@ mod tests {
         let mut v = Clip {
             path: "demo".into(),
             duration: 5000,
+            track: None,
+            angle: 0,
+            curve: Curve::default(),
             at: 0,
             start: 0,
             end: 5000,
@@ -623,7 +682,7 @@ mod tests {
         assert_eq!(v.finish(), 4700);
         assert_eq!(
             v.drag(Handle::Left, 50000).end - v.drag(Handle::Left, 50000).start,
-            33
+            MIN
         );
     }
 }

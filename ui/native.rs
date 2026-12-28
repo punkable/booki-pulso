@@ -7,14 +7,14 @@ use windows_sys::Win32::{
     Foundation::RECT, Graphics::Gdi::*, System::LibraryLoader::GetModuleHandleW,
     UI::WindowsAndMessaging::*,
 };
-pub const BG: u32 = 0x141211;
-pub const PANEL: u32 = 0x211e1c;
-pub const CARD: u32 = 0x302c29;
-pub const LINE: u32 = 0x413b37;
+pub const BG: u32 = 0x100e0d;
+pub const PANEL: u32 = 0x201d1b;
+pub const CARD: u32 = 0x2e2927;
+pub const LINE: u32 = 0x453f3c;
 pub const INK: u32 = 0xfbf8f6;
 pub const DIM: u32 = 0xbcb4ad;
-pub const GOLD: u32 = 0x82bbfa;
-pub const MINT: u32 = 0xc5e575;
+pub const GOLD: u32 = 0x89c4fa;
+pub const MINT: u32 = 0xd9df80;
 pub const LILAC: u32 = 0xfac6bc;
 pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
@@ -42,6 +42,24 @@ impl Drop for Fonts {
 }
 thread_local! {static FONTS:RefCell<Fonts>=const{RefCell::new(Fonts(Vec::new()))};}
 fn font(size: i32) -> HFONT {
+    static REGISTER: std::sync::Once = std::sync::Once::new();
+    REGISTER.call_once(|| {
+        for face in [
+            include_bytes!("fonts/text-400.ttf").as_slice(),
+            include_bytes!("fonts/text-600.ttf"),
+            include_bytes!("fonts/display-600.ttf"),
+        ] {
+            let mut count = 0;
+            unsafe {
+                AddFontMemResourceEx(
+                    face.as_ptr().cast(),
+                    face.len() as u32,
+                    null(),
+                    &raw mut count,
+                );
+            }
+        }
+    });
     FONTS.with(|fonts| {
         let mut fonts = fonts.borrow_mut();
         if let Some((_, f)) = fonts.0.iter().find(|(s, _)| *s == size) {
@@ -50,9 +68,16 @@ fn font(size: i32) -> HFONT {
         let (name, height) = if size > 100 {
             ("Segoe MDL2 Assets", size - 100)
         } else if size < 0 {
-            ("Segoe UI Semibold", -size)
+            (
+                if size <= -18 {
+                    "Booki Display SemiBold"
+                } else {
+                    "Booki Text SemiBold"
+                },
+                -size,
+            )
         } else {
-            ("Segoe UI", size)
+            ("Booki Text", size)
         };
         let f = unsafe {
             CreateFontW(
@@ -60,7 +85,7 @@ fn font(size: i32) -> HFONT {
                 0,
                 0,
                 0,
-                if size < 0 { 600 } else { 400 },
+                400,
                 0,
                 0,
                 0,
@@ -79,6 +104,32 @@ fn font(size: i32) -> HFONT {
 #[derive(Clone, Copy)]
 pub struct Canvas(pub HDC);
 impl Canvas {
+    /// A fine reflected edge and a soft falloff, matching the dock's polished finish.
+    pub fn surface(self, r: RECT, base: u32, edge: u32, radius: i32) {
+        self.block(r, edge, radius);
+        let w = r.right - r.left;
+        let h = r.bottom - r.top;
+        self.block(rect(r.left + 1, r.top + 1, w - 2, h - 2), base, radius - 1);
+        if h > 60 {
+            for i in 0..12 {
+                let shade = base + 0x010101 * (12 - i) as u32;
+                let pad = (radius - 2 - i * 3).max(1);
+                self.block(
+                    rect(r.left + pad, r.top + 2 + i * 3, w - 2 * pad, 3),
+                    shade,
+                    0,
+                );
+            }
+        }
+    }
+    pub fn switch(self, x: i32, y: i32, on: bool) {
+        self.block(rect(x, y, 32, 18), if on { MINT } else { LINE }, 9);
+        self.block(
+            rect(x + if on { 17 } else { 3 }, y + 3, 12, 12),
+            if on { BG } else { INK },
+            6,
+        );
+    }
     pub fn block(self, r: RECT, c: u32, radius: i32) {
         unsafe {
             SetDCBrushColor(self.0, c);
@@ -158,7 +209,12 @@ impl Canvas {
             ..Default::default()
         };
         unsafe {
-            SetStretchBltMode(self.0, COLORONCOLOR);
+            if w > 100 {
+                SetStretchBltMode(self.0, HALFTONE);
+                SetBrushOrgEx(self.0, 0, 0, null_mut());
+            } else {
+                SetStretchBltMode(self.0, COLORONCOLOR);
+            }
             StretchDIBits(
                 self.0,
                 r.left,

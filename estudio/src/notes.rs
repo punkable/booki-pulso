@@ -4,6 +4,8 @@ use std::{fs, io, path::Path};
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Notes {
+    pub sixty: bool,
+    pub burn: bool,
     pub marks: Vec<u64>,
     pub captions: Vec<Caption>,
 }
@@ -40,6 +42,15 @@ fn stamp(t: u64) -> String {
     )
 }
 impl Notes {
+    pub fn fps(&self) -> u64 {
+        if self.sixty { 60 } else { 30 }
+    }
+    pub fn frame(&self, ms: u64) -> u64 {
+        (ms * self.fps() + 500) / 1000
+    }
+    pub fn time(&self, index: u64) -> u64 {
+        index * 1000 / self.fps()
+    }
     pub fn valid(&self) -> bool {
         self.marks.len() <= 512
             && self.marks.iter().all(|m| *m <= 172800000)
@@ -123,6 +134,7 @@ fn subtitle_roundtrip_and_ripple() {
     let mut n = Notes {
         marks: vec![1000, 2000],
         captions: Notes::read(&p).unwrap(),
+        ..Default::default()
     };
     n.cut(500, 1500);
     assert_eq!(n.marks, [1000]);
@@ -133,4 +145,14 @@ fn subtitle_roundtrip_and_ripple() {
     assert!(n.write(&file).is_err());
     assert_eq!(Notes::read(&file).unwrap()[0].text, "Otra frase");
     fs::remove_dir_all(root).unwrap();
+}
+
+/// The executable and weights are machine preferences, never project fields.
+pub fn local_model() -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+    let get = |name| {
+        std::env::var_os(name)
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute() && p.is_file())
+    };
+    Some((get("BOOKI_WHISPER_CLI")?, get("BOOKI_WHISPER_MODEL")?))
 }

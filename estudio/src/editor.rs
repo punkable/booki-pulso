@@ -1,7 +1,7 @@
 //! A native, on-demand timeline. No blocking decodes on the message thread.
 use booki_estudio::{
     Export,
-    timeline::{Clip, Handle, MAX, render},
+    timeline::{Clip, Handle, MAX, render_document},
 };
 use std::{
     cell::RefCell,
@@ -28,11 +28,12 @@ mod film;
 mod layout;
 mod output;
 mod player;
+mod stage;
 mod tools;
 use booki_estudio::{
     notes::Notes,
     storage,
-    timeline::{frame, length, load_document, save_document, time},
+    timeline::{length, load_document, save_document},
 };
 const ROW: i32 = 66;
 #[path = "../../ui/native.rs"]
@@ -111,6 +112,7 @@ enum Done {
     Clip(Clip),
     Saved,
     Played,
+    Transcript(Vec<booki_estudio::notes::Caption>),
     Project(Export, Vec<Clip>, Notes),
     Written,
     Usage(String),
@@ -124,7 +126,9 @@ struct Editor {
     undo: Vec<(Vec<Clip>, Notes)>,
     redo: Vec<(Vec<Clip>, Notes)>,
     job: Option<Receiver<io::Result<Done>>>,
+    transform: Option<stage::Transform>,
     drag: Option<Drag>,
+    media_scroll: usize,
     scroll: usize,
     status: &'static str,
     selected: usize,
@@ -148,7 +152,12 @@ struct Editor {
 thread_local! {static APP:RefCell<Option<Editor>>=const{RefCell::new(None)};}
 impl Editor {
     fn autosave(&mut self) -> bool {
-        if self.auto == 0 || !self.pending_save || self.clips.is_empty() {
+        if self.transform.is_some()
+            || self.drag.is_some()
+            || self.auto == 0
+            || !self.pending_save
+            || self.clips.is_empty()
+        {
             return true;
         }
         if storage::snapshot_document(self.format, &self.clips, &self.notes).is_err() {
@@ -194,12 +203,27 @@ impl Editor {
         self.pending_save = true;
     }
     fn fit(&mut self) {
+        // Legacy documents and new imports each start on an independent track.
+        let mut used: Vec<_> = self.clips.iter().filter_map(|c| c.track).collect();
+        used.sort_unstable();
+        used.dedup();
+        let mut next = used.len() as u8;
+        for c in &mut self.clips {
+            c.track = Some(c.track.map_or_else(
+                || {
+                    next += 1;
+                    next - 1
+                },
+                |t| used.binary_search(&t).unwrap() as u8,
+            ));
+        }
         let max = self.clips.iter().map(Clip::finish).max().unwrap_or(10000);
         self.span = (max + max / 8).max(1000);
         self.zoom = self.zoom.min(self.max_zoom());
         self.player.pos = self.player.pos.min(length(&self.clips));
         self.selected = self.selected.min(self.clips.len().saturating_sub(1));
-        self.scroll = self.scroll.min(self.clips.len().saturating_sub(1));
+        self.scroll = self.scroll.min(next.saturating_sub(1) as usize);
+        self.media_scroll = self.media_scroll.min(self.clips.len().saturating_sub(1));
     }
     fn job(&mut self, hwnd: HWND, work: impl FnOnce() -> io::Result<Done> + Send + 'static) {
         let (tx, rx) = mpsc::channel();
@@ -258,6 +282,7 @@ impl Editor {
                 self.undo.clear();
                 self.redo.clear();
                 self.player = Default::default();
+                self.media_scroll = 0;
                 self.scroll = 0;
                 self.selected = 0;
                 self.fit();
@@ -265,9 +290,14 @@ impl Editor {
                 self.pending_save = false;
                 self.seek(hwnd, 0, false);
             }
+            Ok(Ok(Done::Transcript(captions))) => {
+                self.checkpoint();
+                self.notes.captions = captions;
+                self.status = "Transcripción local lista. Revisa los subtítulos antes de exportar.";
+            }
             Ok(Ok(Done::Played)) => self.status = "Prueba finalizada. No se guardó el audio.",
             Ok(Ok(Done::Saved)) => {
-                self.status = if self.notes.captions.is_empty() {
+                self.status = if self.notes.captions.is_empty() || self.notes.burn {
                     "Copia exportada. El proyecto sigue abierto."
                 } else {
                     "MP4 exportado. Guarda los subtítulos aparte como SRT."
@@ -281,7 +311,11 @@ impl Editor {
         }
     }
     fn action(&mut self, hwnd: HWND, id: usize) {
-        if self.job.is_some() || self.drag.is_some() || self.scrub.is_some() {
+        if self.transform.is_some()
+            || self.job.is_some()
+            || self.drag.is_some()
+            || self.scrub.is_some()
+        {
             return;
         }
         if id >= 100 {
@@ -312,11 +346,13 @@ impl Editor {
         let playing = self.player.playing;
         self.player.pause(hwnd);
         match id {
-            30..=51 => self.tools(hwnd, id),
+            30..=55 => self.tools(hwnd, id),
             8 | 9 => {
-                let index =
-                    frame(self.player.pos).saturating_add_signed(if id == 8 { -1 } else { 1 });
-                self.seek(hwnd, time(index), false);
+                let index = self
+                    .notes
+                    .frame(self.player.pos)
+                    .saturating_add_signed(if id == 8 { -1 } else { 1 });
+                self.seek(hwnd, self.notes.time(index), false);
             }
             14 => {
                 let paths = storage::projects();
@@ -415,7 +451,7 @@ impl Editor {
             7 => self.job(hwnd, || storage::report().map(Done::Usage)),
             0 => {
                 if self.clips.len() >= MAX {
-                    self.status = "Límite de 12 capas.";
+                    self.status = "Límite de 48 fragmentos.";
                     return;
                 }
                 if let Some(path) = choose(hwnd, false, false) {
@@ -463,9 +499,10 @@ impl Editor {
                         return;
                     }
                     self.status = "Exportando una copia…";
+                    let notes = self.notes.clone();
                     let (exe, clips, format) = (self.exe.clone(), self.clips.clone(), self.format);
                     self.job(hwnd, move || {
-                        render(&exe, &path, format, &clips).map(|_| Done::Saved)
+                        render_document(&exe, &path, format, &clips, &notes).map(|_| Done::Saved)
                     });
                 }
             }
@@ -473,7 +510,7 @@ impl Editor {
         }
     }
     fn max_zoom(&self) -> u64 {
-        (self.span * 2400)
+        (self.span * 80 * self.notes.fps())
             .div_ceil((self.width - LEFT - 24).max(100) as u64 * 1000)
             .max(1)
     }
@@ -498,13 +535,20 @@ impl Editor {
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
-        if self.job.is_some() || self.drag.is_some() || self.scrub.is_some() {
+        if self.transform.is_some()
+            || self.job.is_some()
+            || self.drag.is_some()
+            || self.scrub.is_some()
+        {
             return;
         }
         let top = self.top();
         if !right {
             if let Some(id) = self.hit(x, y) {
                 self.action(hwnd, id);
+                return;
+            }
+            if self.grab(hwnd, x, y) {
                 return;
             }
             if (62..top - 83).contains(&y)
@@ -531,9 +575,10 @@ impl Editor {
                 }
                 self.seek(
                     hwnd,
-                    time(frame(
-                        self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
-                    )),
+                    self.notes.time(
+                        self.notes
+                            .frame(self.origin() + ((x - LEFT) as f64 / self.scale()) as u64),
+                    ),
                     self.player.playing,
                 );
                 return;
@@ -542,8 +587,11 @@ impl Editor {
         if y < top || y >= self.height - 30 {
             return;
         }
-        let i = self.scroll + ((y - top) / ROW) as usize;
-        let Some(c) = self.clips.get(i) else {
+        let track = self.scroll + ((y - top) / ROW) as usize;
+        let Some((i, c)) = self.clips.iter().enumerate().find(|(_, c)| {
+            let (a, b) = self.bounds(c);
+            c.track == Some(track as u8) && (x < LEFT || (a..b).contains(&x))
+        }) else {
             return;
         };
         self.player.pause(hwnd);
@@ -568,9 +616,10 @@ impl Editor {
         if self.stride() == 1 && matches!(handle, Handle::Move) && unsafe { GetKeyState(16) } >= 0 {
             self.seek(
                 hwnd,
-                time(frame(
-                    self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
-                )),
+                self.notes.time(
+                    self.notes
+                        .frame(self.origin() + ((x - LEFT) as f64 / self.scale()) as u64),
+                ),
                 false,
             );
             return;
@@ -601,7 +650,10 @@ impl Editor {
                 if raw == 0 {
                     0
                 } else {
-                    time(frame(edge.saturating_add_signed(raw))) as i64 - edge as i64
+                    self.notes
+                        .time(self.notes.frame(edge.saturating_add_signed(raw)))
+                        as i64
+                        - edge as i64
                 }
             };
             let mut next = d.clip.drag(d.handle, delta);
@@ -630,6 +682,20 @@ impl Editor {
                     }
                 }
                 next = next.drag(d.handle, correction);
+            }
+            if matches!(d.handle, Handle::Move) {
+                let track = (self.scroll as i32 + (y - self.top()).div_euclid(ROW))
+                    .clamp(0, (MAX - 1) as i32) as u8;
+                next.track = Some(track);
+            }
+            if self.clips.iter().enumerate().any(|(i, c)| {
+                i != d.index
+                    && c.track == next.track
+                    && c.at < next.finish()
+                    && c.finish() > next.at
+            }) {
+                self.status = "Hay otro fragmento aquí. Busca un hueco o una pista libre.";
+                return;
             }
             self.clips[d.index] = next;
         }
@@ -672,10 +738,10 @@ impl Editor {
             if c.video {
                 item(5, "Superponer en una esquina", c.inset);
             }
-            if i > 0 {
+            if c.track.unwrap_or(0) > 0 {
                 item(6, "Bajar en la composición", false);
             }
-            if i + 1 < self.clips.len() {
+            if self.clips.iter().any(|other| other.track > c.track) {
                 item(7, "Subir en la composición", false);
             }
             item(8, "Quitar capa", false);
@@ -719,13 +785,16 @@ impl Editor {
             3 => c.voice = !c.voice,
             4 => c.gain = 100,
             5 => c.inset = !c.inset,
-            6 => {
-                self.clips.swap(i, i - 1);
-                self.selected = i - 1;
-            }
-            7 => {
-                self.clips.swap(i, i + 1);
-                self.selected = i + 1;
+            6 | 7 => {
+                let track = c.track.unwrap_or(0);
+                let target = if choice == 6 { track - 1 } else { track + 1 };
+                for other in &mut self.clips {
+                    if other.track == Some(track) {
+                        other.track = Some(target)
+                    } else if other.track == Some(target) {
+                        other.track = Some(track)
+                    }
+                }
             }
             8 => {
                 self.clips.remove(i);
@@ -797,10 +866,22 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_SIZE => ui.schedule(hwnd),
         WM_LBUTTONDOWN | WM_RBUTTONUP if ui.input.is_some() => ui.finish_text(hwnd, true),
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
+        WM_MOUSEMOVE if ui.transform.is_some() => ui.transform_move(x, y),
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.transform.is_some() => {
+            ui.release_transform(hwnd, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN if ui.transform.is_some() => {
+            if w == 27 {
+                ui.release_transform(hwnd, false);
+            }
+        }
         WM_MOUSEMOVE if ui.scrub.is_some() => {
             let pos = ui.origin() + ((x - LEFT).max(0) as f64 / ui.scale()) as u64;
             ui.player.pause(hwnd);
-            ui.player.pos = time(frame(pos)).min(length(&ui.clips).saturating_sub(1));
+            ui.player.pos = ui
+                .notes
+                .time(ui.notes.frame(pos))
+                .min(length(&ui.clips).saturating_sub(1));
             unsafe {
                 SetTimer(hwnd, 5, 70, None);
             }
@@ -862,10 +943,26 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_MOUSEWHEEL if w & 8 != 0 => ui.action(hwnd, if (w >> 16) as i16 > 0 { 12 } else { 11 }),
         WM_MOUSEWHEEL if ui.drag.is_none() => {
             ui.schedule(hwnd);
-            ui.scroll = if (w >> 16) as i16 > 0 {
-                ui.scroll.saturating_sub(1)
+            let mut pt = POINT { x, y };
+            unsafe {
+                ScreenToClient(hwnd, &mut pt);
+            }
+            let (m, _, d) = ui.columns();
+            let media = (m..m + 180 + d).contains(&pt.x) && pt.y < ui.top() - 80;
+            let last = if media {
+                ui.clips.len().saturating_sub(1)
             } else {
-                (ui.scroll + 1).min(ui.clips.len().saturating_sub(1))
+                ui.clips.iter().filter_map(|c| c.track).max().unwrap_or(0) as usize
+            };
+            let offset = if media {
+                &mut ui.media_scroll
+            } else {
+                &mut ui.scroll
+            };
+            *offset = if (w >> 16) as i16 > 0 {
+                offset.saturating_sub(1)
+            } else {
+                (*offset + 1).min(last)
             };
         }
         WM_KEYDOWN if unsafe { GetKeyState(17) } < 0 => match w {
@@ -954,7 +1051,9 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         undo: vec![],
         redo: vec![],
         job: None,
+        transform: None,
         drag: None,
+        media_scroll: 0,
         scroll: 0,
         selected: 0,
         width: 1000,
@@ -1218,12 +1317,16 @@ mod pictures {
             resolution: Resolution::FullHd,
         };
         ui.layout.split = 0;
+        ui.action(hwnd, 52);
+        assert!(ui.notes.sixty);
         ui.layout.swapped = true;
         ui.layout.side = 32;
         ui.player.pos = 2600;
         ui.tools(hwnd, 40);
         ui.player.pos = 2800;
-        ui.tools(hwnd, 42);
+        ui.tools(hwnd, 41);
+        ui.tools(hwnd, 41);
+        ui.tools(hwnd, 53);
         ui.tools(hwnd, 44);
         assert_eq!(ui.clips[0].keys.len(), 2);
         ui.player.pause(hwnd);
@@ -1235,9 +1338,18 @@ mod pictures {
         ui.status = "Flechas para avanzar o retroceder un fotograma";
         strips(&mut ui);
         screenshot("detalle.png", ui.width, ui.height, |dc| ui.draw(dc));
+        let r = ui.screen();
+        let x = (r.left + r.right) / 2;
+        let y = (r.top + r.bottom) / 2;
+        assert!(ui.grab(hwnd, x, y));
+        ui.transform_move(x + 40, y);
+        ui.release_transform(hwnd, true);
+        assert!(ui.clips[0].key(2800).x > 2);
+        ui.action(hwnd, 1);
         let before = ui.clips.len();
         ui.tools(hwnd, 32);
         assert_eq!(ui.clips.len(), before + 1);
+        assert_eq!(ui.clips[0].track, ui.clips[1].track);
         ui.action(hwnd, 1);
         assert_eq!(ui.clips.len(), before);
         ui.player.pause(hwnd);

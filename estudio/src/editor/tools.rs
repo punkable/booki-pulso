@@ -1,5 +1,5 @@
 use super::*;
-use booki_estudio::timeline::{frame, ripple, time};
+use booki_estudio::timeline::ripple;
 
 impl Editor {
     pub fn changed(&mut self, hwnd: HWND) {
@@ -22,6 +22,17 @@ impl Editor {
             put(1, "Importar subtítulos SRT…");
             if !self.notes.captions.is_empty() {
                 put(2, "Guardar subtítulos SRT…");
+                put(
+                    6,
+                    if self.notes.burn {
+                        "Desactivar subtítulos en el MP4"
+                    } else {
+                        "Incrustar subtítulos en el MP4"
+                    },
+                );
+            }
+            if self.clips.get(self.selected).is_some_and(|c| c.audio) {
+                put(7, "Transcribir este clip en el equipo…");
             }
             if selected.is_some() {
                 put(3, "Eliminar solo el subtítulo actual");
@@ -60,6 +71,32 @@ impl Editor {
             result
         };
         match choice {
+            6 => {
+                self.checkpoint();
+                self.notes.burn = !self.notes.burn;
+                self.status = if self.notes.burn {
+                    "Se incluirán los subtítulos en el MP4."
+                } else {
+                    "Subtítulos solo en el proyecto."
+                };
+            }
+            7 => {
+                let Some((cli, model)) = booki_estudio::notes::local_model() else {
+                    self.status = "Configura BOOKI_WHISPER_CLI y BOOKI_WHISPER_MODEL para transcribir localmente.";
+                    return;
+                };
+                if unsafe {
+                    MessageBoxW(hwnd,wide("Se transcribirá el audio del clip seleccionado con Whisper local. Al terminar se sustituirán los subtítulos. Puedes deshacerlo. ¿Continuar?").as_ptr(),wide("Transcripción local").as_ptr(),MB_YESNO|MB_DEFBUTTON2)
+                } == IDYES
+                {
+                    let clip = self.clips[self.selected].clone();
+                    let exe = self.exe.clone();
+                    self.status = "Transcribiendo en este equipo…";
+                    self.job(hwnd, move || {
+                        clip.transcribe(&exe, &cli, &model).map(Done::Transcript)
+                    });
+                }
+            }
             5 => self.edit_text(hwnd),
             1 => {
                 if let Some(path) = choose_kind(hwnd, false, false, None, true) {
@@ -120,8 +157,23 @@ impl Editor {
     }
     pub fn tools(&mut self, hwnd: HWND, id: usize) {
         let i = self.selected;
-        let pos = time(frame(self.player.pos));
+        let pos = self.notes.time(self.notes.frame(self.player.pos));
         match id {
+            52 => {
+                self.checkpoint();
+                self.notes.sixty = !self.notes.sixty;
+                self.film = Default::default();
+                self.player.pos = self.notes.time(self.notes.frame(pos));
+                self.changed(hwnd);
+                return;
+            }
+            53 if self.clips.get(i).is_some_and(|c| c.video) => {
+                self.checkpoint();
+                let c = &mut self.clips[i];
+                c.curve = c.curve.next();
+                self.changed(hwnd);
+                return;
+            }
             30 => {
                 self.layout.swapped = !self.layout.swapped;
                 self.save_layout();
