@@ -54,6 +54,19 @@ pub(super) fn run(mut ui: Editor) {
     ui.film = Default::default();
     ui.player = Default::default();
     ui.selected = 0;
+    ui.notes.captions = [
+        (0, 1900, "La ruta empieza aquí."),
+        (2100, 3600, "Seguimos hacia el oeste."),
+        (3700, 5400, "Cae el sol en el valle."),
+        (5600, 7800, "Una curva más."),
+    ]
+    .into_iter()
+    .map(|(at, end, text)| booki_estudio::notes::Caption {
+        at,
+        end,
+        text: text.into(),
+    })
+    .collect();
     ui.fit();
     APP.with(|app| *app.borrow_mut() = Some(ui));
     let name = wide("PulsoEditorWindowTest");
@@ -111,6 +124,66 @@ pub(super) fn run(mut ui: Editor) {
         assert!(check(|ui| ui.clips.len() == 4));
         pump_until(|ui| ui.film.pending.is_none() && ui.film.strips.len() >= 3);
         take("split.png");
+        // Exercise a resize on a live swap chain and inspect the new layout.
+        SetWindowPos(
+            hwnd,
+            null_mut(),
+            0,
+            0,
+            1456,
+            939,
+            SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        UpdateWindow(hwnd);
+        GetClientRect(hwnd, &mut r);
+        let (w, h) = (r.right, r.bottom);
+        let top = h * 3 / 5;
+        let take = |file| {
+            SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
+            CAPTURE.set(true);
+            InvalidateRect(hwnd, null(), 0);
+            UpdateWindow(hwnd);
+            let frame = FRAME
+                .with(|cell| cell.borrow_mut().take())
+                .expect("resized frame");
+            super::pictures::png(file, w, h, &frame);
+        };
+        click(hwnd, 125, 84);
+        click(hwnd, 65, 224);
+        assert!(check(|ui| ui.text_panel && ui.player.pos == 2100));
+        pump_until(|ui| ui.player.ready());
+        take("text.png");
+        click(hwnd, 53, 84);
+        click(hwnd, 58, 177);
+        click(hwnd, w - 58, 88);
+        assert!(check(|ui| ui.animation && ui.selected == 0));
+        click(hwnd, w - 36, 130);
+        pump_until(|ui| ui.player.ready());
+        assert!(check(|ui| ui.player.pos == 2600));
+        let p = |x: i32, y: i32| ((y << 16) | x) as isize;
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, p(w - 114, 166));
+        SendMessageW(hwnd, WM_MOUSEMOVE, 1, p(w - 132, 166));
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, p(w - 132, 166));
+        assert!(check(|ui| ui.clips[0].key(2600).zoom == 82));
+        pump_until(|ui| ui.player.ready());
+        take("inspector.png");
+        click(hwnd, w - 170, 302);
+        assert!(check(|ui| ui.graph_open));
+        take("motion.png");
+        click(hwnd, w - 139, top - 57);
+        assert!(check(|ui| ui.stride() == 1));
+        pump_until(|ui| ui.film.pending.is_none() && ui.film.strips.iter().any(|s| s.stride == 1));
+        take("zoom.png");
+        click(hwnd, w - 45, top - 57);
+        click(hwnd, 39, top + ROW + 21);
+        assert!(check(|ui| !ui.clips[ui.selected].video));
+        pump_until(|ui| ui.film.pending.is_none() && ui.film.strips.iter().any(|s| s.stride > 1));
+        take("audio.png");
+        SendMessageW(hwnd, WM_KEYDOWN, 70, 0);
+        assert!(check(|ui| ui.focus_view));
+        take("format.png");
+        SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+        assert!(check(|ui| !ui.focus_view));
         DestroyWindow(hwnd);
         UnregisterClassW(name.as_ptr(), instance);
     }

@@ -18,6 +18,105 @@ impl Editor {
     pub fn top(&self) -> i32 {
         (self.height * 3 / 5 + self.layout.split).clamp(408, (self.height - 108).max(408))
     }
+    pub(super) fn transport_bar(&self) -> RECT {
+        if self.focus_view {
+            rect(40, self.height - 82, self.width - 80, 14)
+        } else {
+            rect(
+                242 + self.side(),
+                self.top() - 144,
+                self.width - 484 - 2 * self.side(),
+                13,
+            )
+        }
+    }
+    fn progress(&self, c: Canvas) {
+        let r = self.transport_bar();
+        let bar = (r.right - r.left).max(1);
+        let done =
+            (bar as u64 * self.player.pos / length(&self.clips).max(1)).min(bar as u64) as i32;
+        c.block(rect(r.left, r.top + 6, bar, 2), LINE, 1);
+        c.block(rect(r.left, r.top + 6, done, 2), GOLD, 1);
+        if self.focus_view {
+            for ms in &self.notes.marks {
+                if *ms < length(&self.clips) {
+                    let x = r.left + (bar as u64 * ms / length(&self.clips)) as i32;
+                    c.block(rect(x - 1, r.top + 2, 3, 10), MINT, 1);
+                }
+            }
+        }
+        c.block(rect(r.left + done - 4, r.top + 3, 8, 8), GOLD, 4);
+    }
+    fn focus_controls(&self) -> [(usize, RECT, &'static str); 4] {
+        let (w, h) = (self.width, self.height);
+        [
+            (61, rect(w - 156, 12, 132, 34), "Salir   ·   Esc"),
+            (8, rect(w / 2 - 88, h - 56, 40, 40), "\u{e892}"),
+            (
+                6,
+                rect(w / 2 - 22, h - 58, 44, 44),
+                if self.player.playing {
+                    "\u{e769}"
+                } else {
+                    "\u{e768}"
+                },
+            ),
+            (9, rect(w / 2 + 48, h - 56, 40, 40), "\u{e893}"),
+        ]
+    }
+    pub(super) fn focus_action(&self, x: i32, y: i32) -> Option<usize> {
+        self.focus_controls()
+            .into_iter()
+            .find(|(_, r, _)| inside(*r, x, y))
+            .map(|a| a.0)
+    }
+    fn focus_player(&self, c: Canvas) {
+        let (w, h) = (self.width, self.height);
+        c.block(rect(0, 0, w, h), BG, 0);
+        c.logo(24, 12);
+        c.text(rect(65, 9, 200, 40), "Vista previa", INK, -18);
+        let (fw, fh) = self.format.size();
+        let scale = ((w - 64).max(1) as f64 / fw as f64).min((h - 153).max(1) as f64 / fh as f64);
+        let (a, b) = ((fw as f64 * scale) as i32, (fh as f64 * scale) as i32);
+        let target = rect((w - a) / 2, 58 + (h - 153 - b) / 2, a, b);
+        if let Some(v) = &self.player.current {
+            c.image(target, v.frame(self.player.pos), v.w as _, v.h as _);
+        }
+        if let Some(line) = self
+            .notes
+            .captions
+            .iter()
+            .find(|s| (s.at..s.end).contains(&self.player.pos))
+        {
+            let r = rect(target.left + a / 12, target.bottom - 60, a * 5 / 6, 38);
+            c.tint(r, 0, 6, 0.8);
+            c.center(r, &line.text, INK, -17);
+        }
+        self.progress(c);
+        c.text(
+            rect(40, h - 55, 170, 40),
+            &clock(self.player.pos),
+            GOLD,
+            -18,
+        );
+        c.center(
+            rect(w - 175, h - 55, 150, 40),
+            &clock(length(&self.clips)),
+            DIM,
+            16,
+        );
+        for (id, r, label) in self.focus_controls() {
+            if id == 61 {
+                c.block(r, if self.hover == Some(id) { LINE } else { CARD }, 8);
+                c.center(r, label, INK, -13);
+            } else {
+                if id == 6 || self.hover == Some(id) {
+                    c.block(r, if id == 6 { GOLD } else { LINE }, 22);
+                }
+                c.icon(r, label, if id == 6 { BG } else { INK }, 20);
+            }
+        }
+    }
     fn controls(&self) -> Vec<Control> {
         let (w, b) = (self.width, self.top() - 80);
         let (m, x, d) = self.columns();
@@ -36,29 +135,36 @@ impl Editor {
             if self.notes.sixty { "60 fps" } else { "30 fps" },
             "",
         );
-        put(
-            17,
-            rect(m + 145 + d, 76, 35, 30),
-            "",
-            if self.layout.list {
-                "\u{e80a}"
-            } else {
-                "\u{e8fd}"
-            },
-        );
-        put(16, rect(582, 13, 101, 34), "Tomas", "\u{e8b9}");
-        put(4, rect(225, 13, 88, 34), "Abrir", "\u{e8e5}");
-        put(5, rect(320, 13, 132, 34), "Guardar como", "\u{e74e}");
-        put(14, rect(459, 13, 116, 34), "Recientes", "\u{e823}");
-        put(7, rect(w - 278, 13, 110, 34), "Espacio", "\u{eda2}");
-        put(3, rect(w - 158, 12, 142, 36), "Exportar MP4", "\u{e898}");
-        put(0, rect(m, 118, 180 + d, 34), "Importar vídeo", "\u{e710}");
-        put(
-            15,
-            rect(m, b - 46, 180 + d, 32),
-            "Recuperaciones",
-            "\u{e81c}",
-        );
+        put(18, rect(m, 70, 73, 33), "Clips", "\u{e8b9}");
+        put(19, rect(m + 75, 70, 78, 33), "Texto", "\u{e7f0}");
+        if !self.text_panel {
+            put(
+                17,
+                rect(m + 151 + d, 71, 29, 30),
+                "",
+                if self.layout.list {
+                    "\u{e80a}"
+                } else {
+                    "\u{e8fd}"
+                },
+            );
+            put(0, rect(m, 113, 180 + d, 34), "Importar vídeo", "\u{e710}");
+            put(
+                15,
+                rect(m, b - 42, 180 + d, 29),
+                "Recuperaciones",
+                "\u{e81c}",
+            );
+        } else {
+            put(26, rect(m, 113, 180 + d, 34), "Añadir o editar", "\u{e710}");
+            put(27, rect(m, b - 42, 180 + d, 29), "Incluir en MP4", "");
+        }
+        put(16, rect(490, 10, 98, 34), "Tomas", "\u{e8b9}");
+        put(4, rect(164, 10, 84, 34), "Abrir", "\u{e8e5}");
+        put(5, rect(250, 10, 125, 34), "Guardar como", "\u{e74e}");
+        put(14, rect(375, 10, 110, 34), "Recientes", "\u{e823}");
+        put(7, rect(w - 278, 10, 110, 34), "Espacio", "\u{eda2}");
+        put(3, rect(w - 158, 9, 142, 36), "Exportar MP4", "\u{e898}");
         put(
             6,
             rect(w / 2 - 20, b - 50, 40, 40),
@@ -69,13 +175,14 @@ impl Editor {
                 "\u{e768}"
             },
         );
+        put(61, rect(w - 273 - d, b - 46, 34, 32), "", "\u{e740}");
         put(8, rect(w / 2 - 66, b - 46, 34, 32), "", "\u{e892}");
         put(9, rect(w / 2 + 32, b - 46, 34, 32), "", "\u{e893}");
         put(1, rect(147, b + 6, 36, 32), "", "\u{e7a7}");
         put(2, rect(187, b + 6, 36, 32), "", "\u{e7a6}");
         put(10, rect(229, b + 6, 36, 32), "", "\u{e71b}");
-        put(30, rect(w - 366, 13, 40, 34), "", "\u{e8ab}");
-        put(31, rect(w - 322, 13, 38, 34), "", "\u{e777}");
+        put(30, rect(w - 366, 10, 40, 34), "", "\u{e8ab}");
+        put(31, rect(w - 322, 10, 38, 34), "", "\u{e777}");
         put(32, rect(274, b + 6, 89, 32), "Dividir", "\u{e8c6}");
         put(33, rect(368, b + 6, 91, 32), "Separar", "\u{e8d6}");
         put(34, rect(464, b + 6, 99, 32), "Eliminar", "\u{e74d}");
@@ -87,6 +194,13 @@ impl Editor {
         );
         put(36, rect(727, b + 6, 36, 32), "", "\u{e7c1}");
         put(37, rect(768, b + 6, 36, 32), "", "\u{e7f0}");
+        if w >= 1128 {
+            put(55, rect(808, b + 6, 36, 32), "", "\u{e8c8}");
+        }
+        if w >= 1210 {
+            put(56, rect(850, b + 6, 36, 32), "", "\u{e892}");
+            put(57, rect(890, b + 6, 36, 32), "", "\u{e893}");
+        }
         put(38, rect(w - 278, b + 6, 38, 32), "", "\u{e8a3}");
         put(11, rect(w - 234, b + 6, 34, 32), "", "\u{e738}");
         put(12, rect(w - 134, b + 6, 34, 32), "", "\u{e710}");
@@ -103,9 +217,11 @@ impl Editor {
             if self.animation && clip.video {
                 let k = clip.key(self.notes.time(self.notes.frame(self.player.pos)));
                 if !self.graph_open {
+                    put(58, rect(x, 117, 24, 31), "", "\u{e76b}");
+                    put(59, rect(x + 156 + d, 117, 24, 31), "", "\u{e76c}");
                     put(
                         40,
-                        rect(x, 117, 180 + d, 31),
+                        rect(x + 27, 117, 126 + d, 31),
                         if clip.keys.iter().any(|v| v.ms == k.ms) {
                             "Quitar clave"
                         } else {
@@ -192,20 +308,41 @@ impl Editor {
         let h = if self.layout.list {
             55
         } else {
-            (w * 9 / 16 + 29).min((self.top() - 300).max(76))
+            (w * 9 / 16 + 27).min(((self.top() - 296) / 2).max(64))
         };
         (self.media_scroll..self.clips.len())
             .enumerate()
             .map(move |(n, i)| {
                 let x = m + n as i32 % cols * (w + 6);
-                let y = 168 + n as i32 / cols * (h + 6);
+                let y = 158 + n as i32 / cols * (h + 6);
                 (i, rect(x, y, w, h))
             })
-            .take_while(|(_, r)| r.bottom <= self.top() - 132)
+            .take_while(|(_, r)| r.bottom <= self.top() - 129)
+    }
+    fn transcript_rows(&self) -> impl Iterator<Item = (usize, RECT)> + '_ {
+        let (m, _, d) = self.columns();
+        let n = ((self.top() - 284) / 52).max(1) as usize;
+        let start = self
+            .caption_scroll
+            .min(self.notes.captions.len().saturating_sub(n));
+        (start..self.notes.captions.len())
+            .take(n)
+            .enumerate()
+            .map(move |(j, i)| (i, rect(m, 156 + j as i32 * 52, 180 + d, 48)))
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        if let Some((i, _)) = self.media_cells().find(|(_, r)| inside(*r, x, y)) {
+        if self.text_panel {
+            if let Some((i, _)) = self.transcript_rows().find(|(_, r)| inside(*r, x, y)) {
+                return Some(200 + i);
+            }
+        } else if let Some((i, _)) = self.media_cells().find(|(_, r)| inside(*r, x, y)) {
             return Some(i + 100);
+        }
+        if inside(self.transport_bar(), x, y) {
+            return Some(62);
+        }
+        if inside(self.zoom_bar(), x, y) {
+            return Some(60);
         }
         self.controls()
             .into_iter()
@@ -213,111 +350,155 @@ impl Editor {
             .map(|b| b.id)
     }
     pub fn draw(&self, c: Canvas) {
+        if self.focus_view {
+            self.focus_player(c);
+            return;
+        }
         let (w, h, top) = (self.width, self.height, self.top());
         let b = top - 80;
         let (m, x, d) = self.columns();
         c.block(rect(0, 0, w, h), BG, 0);
-        c.block(rect(0, 0, w, 53), 0x181615, 0);
-        c.block(rect(0, 53, w, 1), CARD, 0);
-        c.logo(16, 11);
-        c.text(rect(57, 7, 80, 40), "Pulso", INK, -20);
-        c.text(rect(124, 7, 92, 40), "Estudio", GOLD, -18);
-        c.block(rect(201, 16, 1, 22), LINE, 0);
-        c.block(rect(w - 284, 16, 1, 22), LINE, 0);
+        c.block(rect(0, 0, w, 53), 0x191716, 0);
+        c.block(rect(0, 52, w, 1), CARD, 0);
+        c.logo(18, 10);
+        c.text(rect(58, 6, 90, 40), "Estudio", INK, -21);
+        for xx in [149, 484, w - 284] {
+            c.block(rect(xx, 16, 1, 22), LINE, 0);
+        }
         let auto = if self.auto == 0 {
             "Manual".into()
         } else {
             format!("Auto · {} s", self.auto)
         };
-        c.text(
-            rect(693, 10, (w - 1062).max(0), 34),
-            &auto,
-            if self.pending_save { GOLD } else { DIM },
-            13,
-        );
+        let tone = if self.pending_save { GOLD } else { MINT };
+        c.block(rect(608, 23, 7, 7), tone, 4);
+        c.text(rect(624, 10, w - 994, 34), &auto, DIM, 12);
         for area in [
             rect(10, 62, 206 + d, b - 67),
             rect(224 + d, 62, w - 448 - 2 * d, b - 67),
             rect(w - 216 - d, 62, 206 + d, b - 67),
         ] {
-            c.surface(area, PANEL, 0x37322e, 14);
+            c.surface(area, PANEL, 0x34312e, 12);
         }
-        c.icon(rect(m, 75, 22, 32), "\u{e8b9}", GOLD, 15);
-        c.text(rect(m + 29, 75, 110, 32), "Medios", INK, -16);
-        c.center(
-            rect(m + 96 + d, 79, 43, 25),
-            &self.clips.len().to_string(),
-            DIM,
-            13,
+        c.block(rect(m, 104, 180 + d, 1), CARD, 0);
+        c.block(
+            rect(m + if self.text_panel { 78 } else { 3 }, 103, 65, 2),
+            GOLD,
+            1,
         );
-        for (i, cell) in self.media_cells() {
-            let clip = &self.clips[i];
-            let active = i == self.selected;
-            let hover = self.hover == Some(i + 100);
-            let (x, y, w, h) = (
-                cell.left,
-                cell.top,
-                cell.right - cell.left,
-                cell.bottom - cell.top,
-            );
-            let fill = if active {
-                0x293240
-            } else if hover {
-                LINE
-            } else {
-                CARD
-            };
-            c.block(cell, if active { GOLD } else { fill }, 9);
-            c.block(rect(x + 1, y + 1, w - 2, h - 2), fill, 8);
-            let r = if self.layout.list {
-                rect(x + 6, y + 9, 65, 37)
-            } else {
-                let pw = (w - 8).min((h - 28) * 16 / 9);
-                rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
-            };
-            if clip.video {
-                c.image(r, &clip.poster, 96, 54);
-            } else if !clip.peaks.is_empty() {
-                let width = (r.right - r.left) as usize;
-                for n in (0..width).step_by(3) {
-                    let amp = i32::from(clip.peaks[n * clip.peaks.len() / width]);
-                    let half = (amp * (r.bottom - r.top) / 256).max(1);
-                    c.block(
-                        rect(
-                            r.left + n as i32,
-                            (r.top + r.bottom) / 2 - half,
-                            2,
-                            half * 2,
-                        ),
-                        MINT,
-                        0,
-                    );
+        if self.text_panel {
+            if self.notes.captions.is_empty() {
+                c.center(rect(m, 164, 180 + d, 24), "Sin subtítulos", INK, -14);
+                c.center(rect(m, 190, 180 + d, 22), "Ctrl + T para escribir", DIM, 12);
+            }
+            for (i, r) in self.transcript_rows() {
+                let sub = &self.notes.captions[i];
+                let active = (sub.at..sub.end).contains(&self.player.pos);
+                c.block(
+                    r,
+                    if active {
+                        0x293240
+                    } else if self.hover == Some(200 + i) {
+                        LINE
+                    } else {
+                        CARD
+                    },
+                    7,
+                );
+                if active {
+                    c.block(rect(r.left, r.top + 6, 3, 36), GOLD, 1);
                 }
-            } else {
-                c.icon(r, "\u{e8d6}", MINT, 20);
+                c.text(
+                    rect(m + 10, r.top + 2, 162 + d, 18),
+                    &format!("{}   –   {}", clock(sub.at), clock(sub.end)),
+                    if active { GOLD } else { DIM },
+                    11,
+                );
+                c.text(rect(m + 10, r.top + 20, 162 + d, 23), &sub.text, INK, -13);
             }
-            let full_name = clip.name();
-            let stem = full_name
-                .rsplit_once('.')
-                .map_or(full_name.as_str(), |(s, _)| s);
-            let name = stem
-                .rsplit_once(" · ")
-                .filter(|(_, part)| part.starts_with("Toma "))
-                .map_or(stem, |(_, part)| part);
-            let label = if self.layout.list {
-                rect(x + 78, y + 6, w - 84, 21)
+        } else {
+            if self.clips.is_empty() {
+                c.center(rect(m, 168, 180 + d, 28), "Sin clips todavía", DIM, 13);
+            }
+            for (i, cell) in self.media_cells() {
+                let clip = &self.clips[i];
+                let active = i == self.selected;
+                let hover = self.hover == Some(i + 100);
+                let (x, y, w, h) = (
+                    cell.left,
+                    cell.top,
+                    cell.right - cell.left,
+                    cell.bottom - cell.top,
+                );
+                let fill = if active {
+                    0x293240
+                } else if hover {
+                    LINE
+                } else {
+                    CARD
+                };
+                c.block(cell, if active { GOLD } else { fill }, 9);
+                c.block(rect(x + 1, y + 1, w - 2, h - 2), fill, 8);
+                let r = if self.layout.list {
+                    rect(x + 6, y + 9, 65, 37)
+                } else {
+                    let pw = (w - 8).min((h - 28) * 16 / 9);
+                    rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
+                };
+                if clip.video {
+                    c.image(r, &clip.poster, 96, 54);
+                } else if !clip.peaks.is_empty() {
+                    let width = (r.right - r.left) as usize;
+                    for n in (0..width).step_by(3) {
+                        let amp = i32::from(clip.peaks[n * clip.peaks.len() / width]);
+                        let half = (amp * (r.bottom - r.top) / 256).max(1);
+                        c.block(
+                            rect(
+                                r.left + n as i32,
+                                (r.top + r.bottom) / 2 - half,
+                                2,
+                                half * 2,
+                            ),
+                            MINT,
+                            0,
+                        );
+                    }
+                } else {
+                    c.icon(r, "\u{e8d6}", MINT, 20);
+                }
+                let full_name = clip.name();
+                let stem = full_name
+                    .rsplit_once('.')
+                    .map_or(full_name.as_str(), |(s, _)| s);
+                let name = stem
+                    .rsplit_once(" · ")
+                    .filter(|(_, part)| part.starts_with("Toma "))
+                    .map_or(stem, |(_, part)| part);
+                let label = if self.layout.list {
+                    rect(x + 78, y + 6, w - 84, 21)
+                } else {
+                    rect(x + 6, y + h - 24, w - 12, 21)
+                };
+                c.text(label, name, if active { GOLD } else { INK }, -12);
+                let duration = clock(clip.end - clip.start);
+                if self.layout.list {
+                    c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
+                } else {
+                    let badge = rect(r.right - 44, r.bottom - 18, 43, 17);
+                    c.block(badge, BG, 4);
+                    c.center(badge, &duration[..duration.len() - 3], INK, -11);
+                }
+            }
+        }
+        let center = w / 2;
+        if w - 448 - 2 * d > 500 {
+            let aspect = if self.format.size().0 > self.format.size().1 {
+                "16:9"
             } else {
-                rect(x + 6, y + h - 24, w - 12, 21)
+                "9:16"
             };
-            c.text(label, name, if active { GOLD } else { INK }, -12);
-            let duration = clock(clip.end - clip.start);
-            if self.layout.list {
-                c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
-            } else {
-                let badge = rect(r.right - 44, r.bottom - 18, 43, 17);
-                c.block(badge, BG, 4);
-                c.center(badge, &duration[..duration.len() - 3], INK, -11);
-            }
+            c.block(rect(center - 28, 72, 56, 23), CARD, 6);
+            c.center(rect(center - 28, 72, 56, 23), aspect, INK, -12);
         }
         c.icon(rect(239 + d, 68, 23, 33), "\u{e7f4}", DIM, 15);
         c.text(rect(269 + d, 68, 110, 33), "Visor", INK, -15);
@@ -345,6 +526,7 @@ impl Editor {
                 15,
             );
         }
+        self.progress(c);
         c.text(
             rect(243 + d, b - 46, 124, 32),
             &clock(self.player.pos),
@@ -352,7 +534,7 @@ impl Editor {
             -15,
         );
         c.center(
-            rect(w - 361 - d, b - 46, 124, 32),
+            rect(w - 365 - d, b - 46, 86, 32),
             &clock(length(&self.clips)),
             DIM,
             14,
@@ -368,7 +550,12 @@ impl Editor {
             c.center(caption, &sub.text, INK, -15);
         }
         self.outline(c);
-        c.text(rect(x, 75, 100 + d, 32), "Inspector", INK, -16);
+        let section = match self.clips.get(self.selected) {
+            Some(t) if t.video => "Vídeo",
+            Some(_) => "Audio",
+            None => "Inspector",
+        };
+        c.text(rect(x, 75, 100 + d, 32), section, INK, -16);
         c.block(rect(x, 110, 180 + d, 1), CARD, 0);
         if let Some(clip) = self.clips.get(self.selected) {
             if self.animation && clip.video {
@@ -415,7 +602,8 @@ impl Editor {
                         -17,
                     );
                 } else {
-                    c.text(rect(x, 142, 180, 27), "Posición del vídeo", INK, -14);
+                    c.text(rect(x, 142, 180, 27), "Composición", INK, -14);
+                    c.block(rect(x, 216, 180 + d, 1), CARD, 0);
                     c.text(
                         rect(x, 222, 180, 32),
                         &format!("Inicio   {}", clock(clip.at)),
@@ -434,18 +622,40 @@ impl Editor {
             c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
         }
         c.block(rect(w / 2 - 26, b - 4, 52, 3), LINE, 1);
-        c.surface(rect(10, b + 1, w - 20, h - b - 30), PANEL, 0x37322e, 14);
+        c.surface(rect(10, b + 1, w - 20, h - b - 30), PANEL, 0x34312e, 12);
+        c.block(rect(11, b + 45, w - 22, h - b - 86), 0x191715, 0);
+        for n in 0..((h - top - 28) / ROW) {
+            let y = top + n * ROW;
+            c.block(rect(LEFT, y, w - LEFT - 18, ROW - 7), 0x211e1c, 6);
+            let selected = self
+                .clips
+                .get(self.selected)
+                .is_some_and(|clip| clip.track == Some((n as usize + self.scroll) as u8));
+            if selected {
+                c.tint(rect(16, y, LEFT - 28, ROW - 7), GOLD, 7, 0.09);
+                c.block(rect(16, y + 15, 3, 28), GOLD, 2);
+            }
+        }
         c.text(rect(25, b + 5, 120, 34), "Montaje", INK, -16);
-        c.center(
-            rect(w - 199, b + 6, 65, 32),
-            &if self.stride() == 1 {
-                "1 fot.".into()
-            } else {
-                format!("{} %", self.zoom * 100)
-            },
-            INK,
-            -13,
-        );
+        let z = self.zoom_bar();
+        let fraction = (self.zoom as f64).ln() / (self.max_zoom().max(2) as f64).ln();
+        let knob = (56. * fraction) as i32;
+        c.block(rect(z.left + 4, z.top + 15, 56, 3), LINE, 2);
+        c.block(rect(z.left + 4, z.top + 15, knob, 3), GOLD, 2);
+        c.block(rect(z.left - 1 + knob, z.top + 11, 11, 11), INK, 6);
+        if self.zoom_drag.is_some() || self.hover == Some(60) {
+            c.block(rect(z.left - 9, z.top - 28, 82, 25), LINE, 7);
+            c.center(
+                rect(z.left - 9, z.top - 28, 82, 25),
+                &if self.stride() == 1 {
+                    "1 fot.".into()
+                } else {
+                    format!("{} %", self.zoom * 100)
+                },
+                INK,
+                -12,
+            );
+        }
         for button in self.controls() {
             let Control {
                 area: r,
@@ -455,9 +665,15 @@ impl Editor {
             } = button;
             let disabled = matches!(id, 1) && self.undo.is_empty()
                 || id == 2 && self.redo.is_empty()
-                || matches!(id, 3 | 5 | 6 | 8 | 9) && self.clips.is_empty();
+                || matches!(id, 3 | 5 | 6 | 8 | 9 |26|32..=37|55..=57) && self.clips.is_empty()
+                || id == 33
+                    && !self
+                        .clips
+                        .get(self.selected)
+                        .is_some_and(|c| c.video && c.audio);
             let primary = matches!(id, 3 | 6);
-            let active = (id == 39 && self.animation)
+            let active = (id == 27 && self.notes.burn)
+                || (id == 39 && self.animation)
                 || (id == 38 && self.stride() == 1)
                 || (id == 10 && self.snap)
                 || (id == 54 && self.graph_open)
@@ -467,7 +683,19 @@ impl Editor {
                     24 => t.inset,
                     _ => false,
                 });
-            if matches!(id, 22..=24) {
+            if matches!(id, 18 | 19) {
+                let fg = if self.text_panel == (id == 19) {
+                    GOLD
+                } else if self.hover == Some(id) {
+                    INK
+                } else {
+                    DIM
+                };
+                c.icon(rect(r.left, r.top, 22, 32), glyph, fg, 16);
+                c.text(rect(r.left + 26, r.top, 49, 32), label, fg, -13);
+                continue;
+            }
+            if matches!(id, 22..=24 | 27) {
                 if self.hover == Some(id) {
                     c.block(r, CARD, 7);
                 }
@@ -500,10 +728,10 @@ impl Editor {
             };
             let flat = matches!(
                 id,
-                1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 | 25 | 30..=38
+                1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 | 25 | 30..=38 | 55..=59
             );
             if !flat || self.hover == Some(id) || active {
-                if id == 0 && self.hover != Some(0) {
+                if matches!(id, 0 | 26) && self.hover != Some(0) {
                     c.surface(r, 0x2a3039, 0x3d5063, 9);
                 } else {
                     c.block(
@@ -532,7 +760,7 @@ impl Editor {
                 c.icon(
                     rect(r.left, r.top, 35, r.bottom - r.top),
                     glyph,
-                    if id == 0 { GOLD } else { fg },
+                    if matches!(id, 0 | 26) { GOLD } else { fg },
                     14,
                 );
                 c.text(
@@ -629,8 +857,8 @@ impl Editor {
             let film = clip.video && self.draw_strip(c, i, y, clip);
             if film {
                 if self.stride() > 1 && end - left > 125 {
-                    let width = (end - left - 19).min(220);
-                    c.block(rect(left + 7, y + 5, width, 19), base, 4);
+                    let width = (end - left - 19).min(186);
+                    c.tint(rect(left + 7, y + 5, width, 19), 0x181412, 4, 0.84);
                     let title = format!("{}   ·   {}", clip.name(), clock(clip.end - clip.start));
                     c.text(rect(left + 14, y + 5, width - 10, 19), &title, INK, -12);
                 }
@@ -755,6 +983,9 @@ impl Editor {
         if head >= LEFT && head < w - 15 {
             c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
             c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
+            for j in 0..5 {
+                c.block(rect(head - 5 + j, top - 9 + j, 10 - 2 * j, 1), GOLD, 0);
+            }
         }
         let media_tip = self
             .hover
@@ -770,6 +1001,19 @@ impl Editor {
                 )
             });
         let tip = match self.hover {
+            Some(18) => "Clips del montaje · Pulsa una miniatura para localizar el fragmento",
+            Some(19) => "Revisar el texto y saltar al inicio de cada frase",
+            Some(26) => "Añadir o editar el subtítulo en el cursor    ·    Ctrl + T",
+            Some(27) => "Incluir los subtítulos en el vídeo exportado",
+            Some(55) => "Duplicar al final de la pista    ·    Ctrl + Mayús + D",
+            Some(56) => "Recortar el inicio hasta el cursor   ·   Ctrl + Q",
+            Some(57) => "Recortar el final desde el cursor   ·   Ctrl + E",
+            Some(58) => "Clave anterior",
+            Some(59) => "Clave siguiente",
+            Some(61) => "Ampliar el visor    ·    F",
+            Some(62) => "Ir a este punto del vídeo",
+            Some(60) => "Arrastra para acercarte hasta un fotograma por miniatura",
+            Some(200..) => "Saltar a esta frase    ·    Ctrl + T para editar",
             Some(0) => "Añadir vídeo    ·    Ctrl + I",
             Some(1) => "Deshacer    ·    Ctrl + Z",
             Some(2) => "Rehacer    ·    Ctrl + Y",
@@ -811,6 +1055,21 @@ impl Editor {
             Some(21) => "Subir el volumen un 5 %",
             _ => media_tip.as_deref().unwrap_or(self.status),
         };
+        if let Some(id @ (1 | 2 | 8..=12 | 17 | 30 | 31 | 36..=38 | 55..=59 | 61)) = self.hover
+            && let Some(button) = self.controls().iter().find(|button| button.id == id)
+        {
+            let r = button.area;
+            let short = tip.split("   ").next().unwrap_or(tip);
+            let width = (short.chars().count() as i32 * 7 + 26).min(w - 40);
+            let center = ((r.left + r.right) / 2 - width / 2).clamp(12, w - width - 12);
+            let y = if r.top < 100 {
+                r.bottom + 5
+            } else {
+                r.top - 34
+            };
+            c.surface(rect(center, y, width, 29), CARD, LINE, 7);
+            c.center(rect(center + 5, y, width - 10, 29), short, INK, -12);
+        }
         c.text(
             rect(21, h - 27, w - 226, 24),
             if self.job.is_some() { self.status } else { tip },
@@ -828,6 +1087,7 @@ impl Editor {
             13,
         );
         if let Some(lib) = &self.library {
+            c.tint(rect(0, 0, w, h), 0, 0, 0.6);
             lib.draw(c, w, h);
         }
     }

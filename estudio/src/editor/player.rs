@@ -19,6 +19,10 @@ pub(super) struct Player {
     ticket: Option<Arc<()>>,
 }
 impl Player {
+    #[cfg(test)]
+    pub fn ready(&self) -> bool {
+        self.pending.is_none() && self.current.is_some()
+    }
     fn silence(&mut self) {
         self.sound = None;
         self.next = None;

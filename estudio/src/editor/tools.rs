@@ -232,11 +232,56 @@ impl Editor {
         let Some(clip) = self.clips.get(i) else {
             return;
         };
-        if matches!(id, 32 | 33) && self.clips.len() >= MAX {
+        if matches!(id, 32 | 33 | 55) && self.clips.len() >= MAX {
             self.status = "No queda espacio para otro fragmento.";
             return;
         }
         match id {
+            55 => {
+                let mut copy = clip.clone();
+                copy.at = self
+                    .clips
+                    .iter()
+                    .filter(|c| c.track == copy.track)
+                    .map(Clip::finish)
+                    .max()
+                    .unwrap_or(0);
+                if copy.at > 86_400_000 {
+                    self.status = "El montaje supera el límite de tiempo.";
+                    return;
+                }
+                self.checkpoint();
+                self.selected = self.clips.len();
+                self.player.pos = copy.at;
+                self.clips.push(copy);
+                self.media_scroll = self.selected.saturating_sub(1);
+            }
+            56 | 57 => {
+                let Some((left, right)) = clip.split(pos) else {
+                    self.status = "Sitúa el cursor dentro del clip para recortar.";
+                    return;
+                };
+                self.checkpoint();
+                self.clips[i] = if id == 56 { right } else { left };
+            }
+            58 | 59 => {
+                let times = clip
+                    .keys
+                    .iter()
+                    .filter(|k| (clip.start..clip.end).contains(&k.ms))
+                    .map(|k| clip.at + k.ms - clip.start);
+                let target = if id == 58 {
+                    times.rev().find(|&t| t < self.player.pos)
+                } else {
+                    times.into_iter().find(|&t| t > self.player.pos)
+                };
+                if let Some(at) = target {
+                    self.seek(hwnd, at, false)
+                } else {
+                    self.status = "Sin más claves en esta dirección."
+                }
+                return;
+            }
             32 => {
                 let Some((a, b)) = clip.split(pos) else {
                     self.status = "Sitúa el cursor dentro del clip. Deja un fotograma a cada lado.";

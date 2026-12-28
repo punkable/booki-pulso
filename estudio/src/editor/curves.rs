@@ -26,11 +26,9 @@ impl Editor {
         let mut prior = r.bottom;
         for i in 0..=w {
             let y = r.bottom - (clip.curve.sample(i as f64 / w as f64) * 100.).round() as i32;
-            c.block(
-                rect(r.left + i, prior.min(y), 2, 2 + (prior - y).abs()),
-                MINT,
-                0,
-            );
+            if i > 0 {
+                c.line((r.left + i - 1, prior), (r.left + i, y), MINT, 2.2);
+            }
             prior = y;
         }
         for (i, v) in [(1, a), (2, b)] {

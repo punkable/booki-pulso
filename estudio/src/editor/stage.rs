@@ -84,6 +84,24 @@ impl Editor {
         }
     }
     pub fn grab(&mut self, hwnd: HWND, x: i32, y: i32) -> bool {
+        if self.animation && !self.graph_open && self.handles().is_some() {
+            let (_, panel, d) = self.columns();
+            for row in 0..4 {
+                if inside(rect(panel + 63 + d, 154 + row * 33, 54, 27), x, y) {
+                    self.transform = Some(Transform {
+                        clip: self.clips[self.selected].clone(),
+                        start: (x, y),
+                        center: (0, 0),
+                        action: (row + 3) as u8,
+                    });
+                    self.player.pause(hwnd);
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    return true;
+                }
+            }
+        }
         let Some((r, a)) = self.handles() else {
             return false;
         };
@@ -130,6 +148,10 @@ impl Editor {
         let (u, v) = vector(t.start);
         let (a, b) = vector((x, y));
         match t.action {
+            3 => k.zoom = (k.zoom + dx).clamp(10, 200),
+            4 => k.x = (k.x + dx).clamp(-100, 100),
+            5 => k.y = (k.y + dx).clamp(-100, 100),
+            6 => k.alpha = (k.alpha + dx).clamp(0, 100),
             2 => {
                 let deg = next.angle + (b.atan2(a) - v.atan2(u)).to_degrees().round() as i32;
                 next.angle = (deg + 180).rem_euclid(360) - 180;

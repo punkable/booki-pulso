@@ -135,6 +135,10 @@ struct Editor {
     transform: Option<stage::Transform>,
     drag: Option<Drag>,
     media_scroll: usize,
+    caption_scroll: usize,
+    text_panel: bool,
+    focus_view: bool,
+    zoom_drag: Option<u64>,
     scroll: usize,
     status: &'static str,
     selected: usize,
@@ -336,11 +340,52 @@ impl Editor {
         {
             return;
         }
+        if id >= 200 {
+            if let Some(line) = self.notes.captions.get(id - 200) {
+                self.seek(hwnd, line.at, false);
+            }
+            return;
+        }
         if id >= 100 {
-            self.selected = id - 100;
+            let index = id - 100;
+            let Some(clip) = self.clips.get(index) else {
+                return;
+            };
+            self.selected = index;
+            self.scroll = self.scroll.min(clip.track.unwrap_or(0) as usize);
+            if !(clip.at..clip.finish()).contains(&self.player.pos) {
+                self.seek(hwnd, clip.at, false);
+            }
             return;
         }
         match id {
+            61 => {
+                self.focus_view = !self.focus_view;
+                self.hover = None;
+                return;
+            }
+            18 | 19 => {
+                self.text_panel = id == 19;
+                if self.text_panel {
+                    self.caption_scroll = self
+                        .notes
+                        .captions
+                        .partition_point(|s| s.end <= self.player.pos)
+                        .min(self.notes.captions.len().saturating_sub(1));
+                }
+                return;
+            }
+            26 => {
+                self.edit_text(hwnd);
+                return;
+            }
+            27 => {
+                if !self.notes.captions.is_empty() {
+                    self.checkpoint();
+                    self.notes.burn = !self.notes.burn;
+                }
+                return;
+            }
             17 => {
                 self.layout.list = !self.layout.list;
                 self.media_scroll = 0;
@@ -370,7 +415,7 @@ impl Editor {
         let playing = self.player.playing;
         self.player.pause(hwnd);
         match id {
-            30..=55 => self.tools(hwnd, id),
+            30..=59 => self.tools(hwnd, id),
             8 | 9 => {
                 let index = self
                     .notes
@@ -536,6 +581,19 @@ impl Editor {
             _ => {}
         }
     }
+    fn seek_fraction(&mut self, hwnd: HWND, x: i32) {
+        let r = self.transport_bar();
+        let ms =
+            (x - r.left).max(0) as u64 * length(&self.clips) / (r.right - r.left).max(1) as u64;
+        self.seek(hwnd, self.notes.time(self.notes.frame(ms)), false);
+    }
+    fn zoom_bar(&self) -> RECT {
+        rect(self.width - 199, self.top() - 74, 64, 32)
+    }
+    fn move_zoom(&mut self, x: i32) {
+        let t = f64::from((x - self.zoom_bar().left - 4).clamp(0, 56)) / 56.;
+        self.zoom = (self.max_zoom() as f64).powf(t).round() as u64;
+    }
     fn max_zoom(&self) -> u64 {
         (self.span * 80 * self.notes.fps())
             .div_ceil((self.width - LEFT - 24).max(100) as u64 * 1000)
@@ -572,6 +630,18 @@ impl Editor {
         }
         let top = self.top();
         if !right {
+            if inside(self.transport_bar(), x, y) {
+                self.seek_fraction(hwnd, x);
+                return;
+            }
+            if inside(self.zoom_bar(), x, y) {
+                self.zoom_drag = Some(self.zoom);
+                self.move_zoom(x);
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                return;
+            }
             let (_, panel, delta) = self.columns();
             if inside(rect(panel, 201, 180 + delta, 11), x, y)
                 && let Some(clip) = self.clips.get(self.selected)
@@ -967,8 +1037,51 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             }
         }
 
+        WM_LBUTTONDOWN | WM_RBUTTONUP | WM_MOUSEWHEEL if ui.zoom_drag.is_some() => return true,
+        WM_KEYDOWN
+            if w == 70
+                && ui.scrub.is_none()
+                && ui.resizing == 0
+                && ui.input.is_none()
+                && l & (1 << 30) == 0
+                && unsafe { GetKeyState(17) } >= 0 =>
+        {
+            ui.action(hwnd, 61)
+        }
+        WM_KEYDOWN if ui.focus_view && w == 27 => ui.action(hwnd, 61),
+        WM_KEYDOWN if ui.focus_view && !matches!(w, 32 | 37 | 39) => return true,
+        WM_LBUTTONDOWN if ui.focus_view => {
+            if inside(ui.transport_bar(), x, y) {
+                ui.seek_fraction(hwnd, x);
+            } else {
+                ui.action(hwnd, ui.focus_action(x, y).unwrap_or(6));
+            }
+        }
+        WM_MOUSEMOVE if ui.focus_view => {
+            let next = ui.focus_action(x, y);
+            if next == ui.hover {
+                return true;
+            }
+            ui.hover = next;
+        }
+        WM_RBUTTONUP | WM_MOUSEWHEEL if ui.focus_view => return true,
         WM_LBUTTONDOWN | WM_RBUTTONUP if ui.input.is_some() => ui.finish_text(hwnd, true),
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
+        WM_MOUSEMOVE if ui.zoom_drag.is_some() => ui.move_zoom(x),
+        WM_LBUTTONUP | WM_CAPTURECHANGED | WM_KEYDOWN if ui.zoom_drag.is_some() => {
+            if msg == WM_KEYDOWN && w != 27 {
+                return true;
+            }
+            if let Some(old) = ui.zoom_drag.take()
+                && msg != WM_LBUTTONUP
+            {
+                ui.zoom = old;
+            }
+            unsafe {
+                ReleaseCapture();
+            }
+            ui.schedule(hwnd);
+        }
         WM_MOUSEMOVE if ui.curve_drag.is_some() => ui.move_curve(y),
         WM_LBUTTONUP | WM_CAPTURECHANGED if ui.curve_drag.is_some() => {
             ui.end_curve(hwnd, msg == WM_LBUTTONUP)
@@ -1033,6 +1146,16 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         }
         WM_MOUSEMOVE if ui.drag.is_none() => {
             let next = ui.hit(x, y);
+            let (_, panel, d) = ui.columns();
+            if ui.animation
+                && !ui.graph_open
+                && (panel + 63 + d..panel + 117 + d).contains(&x)
+                && (154..282).contains(&y)
+            {
+                unsafe {
+                    SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
+                }
+            }
             if (ui.top() - 85..ui.top() - 79).contains(&y) {
                 unsafe {
                     SetCursor(LoadCursorW(null_mut(), IDC_SIZENS));
@@ -1077,6 +1200,17 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             }
             let (m, _, d) = ui.columns();
             let media = (m..m + 180 + d).contains(&pt.x) && pt.y < ui.top() - 80;
+            if media && ui.text_panel {
+                let last = ui.notes.captions.len().saturating_sub(1);
+                ui.caption_scroll = ui
+                    .caption_scroll
+                    .saturating_add_signed(if (w >> 16) as i16 > 0 { -1 } else { 1 })
+                    .min(last);
+                unsafe {
+                    InvalidateRect(hwnd, null(), 0);
+                }
+                return true;
+            }
             let last = if media {
                 ui.clips.len().saturating_sub(1)
             } else {
@@ -1096,6 +1230,9 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_KEYDOWN if unsafe { GetKeyState(17) } < 0 => match w {
             84 => ui.edit_text(hwnd),
             66 => ui.action(hwnd, 32),
+            81 => ui.action(hwnd, 56),
+            69 => ui.action(hwnd, 57),
+            68 if unsafe { GetKeyState(16) } < 0 => ui.action(hwnd, 55),
             68 => ui.action(hwnd, 33),
             90 => ui.action(hwnd, 1),
             89 => ui.action(hwnd, 2),
@@ -1185,6 +1322,10 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         transform: None,
         drag: None,
         media_scroll: 0,
+        caption_scroll: 0,
+        text_panel: false,
+        focus_view: false,
+        zoom_drag: None,
         scroll: 0,
         selected: 0,
         width: 1000,
@@ -1545,6 +1686,17 @@ mod pictures {
         assert_eq!(ui.clips[0].track, ui.clips[1].track);
         ui.action(hwnd, 1);
         assert_eq!(ui.clips.len(), before);
+        ui.tools(hwnd, 55);
+        assert_eq!(ui.clips[before].at, 8000);
+        ui.action(hwnd, 1);
+        assert_eq!(ui.clips.len(), before);
+        ui.player.pos = 2800;
+        ui.tools(hwnd, 56);
+        assert_eq!(ui.clips[0].at, 2800);
+        ui.action(hwnd, 1);
+        ui.tools(hwnd, 57);
+        assert_eq!(ui.clips[0].finish(), 2800);
+        ui.action(hwnd, 1);
         ui.player.pause(hwnd);
         unsafe {
             DestroyWindow(hwnd);
