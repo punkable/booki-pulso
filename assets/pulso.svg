@@ -1,8 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 310 96" color="#203c33" role="img" aria-label="Pulso">
-<rect width="96" height="96" rx="26" fill="#203c33"/>
-<path fill="#ffbf68" fill-rule="evenodd" d="M19 55a31 31 0 1 1 60-9C54 39 33 60 19 55ZM41 25q-4-2-4 3v20q0 5 4 3l18-11q4-2 0-5Z"/>
-<path fill="none" stroke="#ef8869" stroke-width="9" stroke-linecap="round" d="M15 64C40 71 54 43 81 56"/>
-<path fill="none" stroke="#fff8ed" stroke-width="6" stroke-linecap="round" d="M26 77C45 78 57 60 73 67"/><g transform="translate(118 4)" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round">
-<path d="M6 53V7h20a14 14 0 0 1 0 28H6M53 27v13a14 14 0 0 0 28 0V27M96 7v46M134 26c-7-5-23-3-23 5 0 10 24 5 24 15 0 10-17 10-25 5"/>
-<circle cx="162" cy="39" r="15"/></g><text x="118" y="88" font-family="Inter,Segoe UI,sans-serif" font-weight="600" fill="currentColor" font-size="19">Vídeo por Booki</text>
-</svg>

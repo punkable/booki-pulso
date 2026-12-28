@@ -1,10 +1,8 @@
-![Pulso · Vídeo por Booki](assets/pulso.png)
-
 # Pulso
 
 Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus tomas con **Estudio**. Los dos complementos de Windows se pueden activar por separado.
 
-> Rama experimental. No hay versión pública ni instalador independiente. La imagen de portada es una ilustración de marca.
+> Rama experimental. No hay versión pública ni instalador independiente.
 
 ## Una sesión de prueba
 
@@ -21,7 +19,7 @@ Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus to
 | Estudio | Encuadre, capas, mezcla, transiciones y exportación |
 | Media | Resoluciones y escritura de archivos sin sobrescritura |
 
-[Arquitectura propuesta](docs/arquitectura.md) · [Isotipo](assets/isotipo.svg) · [Logotipo claro](assets/pulso.svg) · [Logotipo oscuro](assets/pulso-dark.svg)
+[Arquitectura propuesta](docs/arquitectura.md)
 
 ## Verificación local
 
