@@ -148,12 +148,13 @@ pub fn probe(exe: &Path, video: &Path) -> io::Result<(f64, bool)> {
 /// be unusable when the driver or a free hardware session is missing.
 pub fn encoder(exe: &Path, (w, h): (u32, u32), rate: &str, live: bool) -> Vec<&'static str> {
     let preference = std::env::var("PULSO_ENCODER").unwrap_or_default();
-    for (key, codec) in [
-        ("nvidia", "h264_nvenc"),
-        ("intel", "h264_qsv"),
-        ("amd", "h264_amf"),
-    ] {
-        if preference != "auto" && preference != key {
+    let family = match preference.as_str() {
+        "hevc" => ["hevc_nvenc", "hevc_qsv", "hevc_amf"],
+        "av1" => ["av1_nvenc", "av1_qsv", "av1_amf"],
+        _ => ["h264_nvenc", "h264_qsv", "h264_amf"],
+    };
+    for (key, codec) in ["nvidia", "intel", "amd"].into_iter().zip(family) {
+        if !matches!(preference.as_str(), "auto" | "hevc" | "av1") && preference != key {
             continue;
         }
         let args = vec![

@@ -65,8 +65,10 @@ pub fn waveform(clip: &Clip, path: &Path, exe: &Path) -> io::Result<Vec<u8>> {
     let data = clip.waveform(exe)?;
     if !data.is_empty() && fs::create_dir_all(&dir).is_ok() {
         use std::io::Write;
-        if let Ok(mut f) = fs::File::create_new(file) {
+        if let Ok(mut f) = fs::File::create_new(&file) {
             let _ = f.write_all(&data);
+            drop(f);
+            prune(&dir, 2048);
         }
     }
     Ok(data)
@@ -95,8 +97,17 @@ pub fn report() -> io::Result<String> {
             ));
         }
     }
+    if let Some(folder) = std::env::var_os("PULSO_LIBRARY")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+    {
+        report.push_str(&format!(
+            "Tomas de Pulso    {:.2} MiB (estimación)\n",
+            recordings(&folder) as f64 / 1048576.
+        ));
+    }
     Ok(format!(
-        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB\n\nSe cuentan los ejecutables y los datos locales de Estudio. Las grabaciones, proyectos manuales y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
+        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB de 4096 KiB\n\nSe cuentan los ejecutables y hasta 20 000 entradas en la carpeta de grabación actual. Los proyectos y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
         usage("recovery", "pulso"),
         usage("cache", "peaks")
     ))
@@ -109,6 +120,118 @@ pub fn clear() -> io::Result<()> {
     Ok(())
 }
 
+fn recent_file() -> Option<PathBuf> {
+    Some(root()?.join("recent.json"))
+}
+pub fn projects() -> Vec<PathBuf> {
+    let read = || {
+        let path = recent_file()?;
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > 131072 {
+            return None;
+        }
+        let mut paths: Vec<PathBuf> = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+        paths.retain(|p| {
+            p.is_absolute()
+                && p.extension()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("pulso"))
+        });
+        paths.truncate(10);
+        Some(paths)
+    };
+    read().unwrap_or_default()
+}
+pub fn remember(path: &Path) -> io::Result<()> {
+    let dest = recent_file().ok_or(io::ErrorKind::NotFound)?;
+    let parent = dest.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    if path.starts_with(parent) {
+        return Ok(());
+    }
+    fs::create_dir_all(parent)?;
+    let mut paths = projects();
+    paths.retain(|p| p != path);
+    paths.insert(0, path.into());
+    paths.truncate(10);
+    let bytes = serde_json::to_vec(&paths)?;
+    if bytes.len() > 131072 {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let work = booki_media::folder(parent, ".recent")?;
+    let temp = work.join("index");
+    let result = fs::write(&temp, bytes).and_then(|_| fs::rename(&temp, dest));
+    let _ = fs::remove_file(temp);
+    let _ = fs::remove_dir(work);
+    result
+}
+pub fn forget() -> io::Result<()> {
+    fs::remove_file(recent_file().ok_or(io::ErrorKind::NotFound)?)
+}
+fn prune(dir: &Path, limit: usize) {
+    let mut all = files(dir, "peaks");
+    if all.len() <= limit {
+        return;
+    }
+    all.sort_by_cached_key(|path| path.metadata().ok().and_then(|m| m.modified().ok()));
+    let excess = all.len() - limit;
+    for old in all.into_iter().take(excess) {
+        let _ = fs::remove_file(old);
+    }
+}
+
+/// Count only media from Pulso sessions, never descend through junctions.
+fn recordings(dir: &Path) -> u64 {
+    fn scan(dir: &Path, level: u8, budget: &mut usize) -> u64 {
+        let mut total = 0;
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
+            if *budget == 0 {
+                break;
+            }
+            *budget -= 1;
+            let Ok(meta) = e.path().symlink_metadata() else {
+                continue;
+            };
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::MetadataExt;
+                if meta.file_attributes() & 0x400 != 0 {
+                    continue;
+                }
+            }
+            let name = e.file_name();
+            let s = name.to_string_lossy();
+            if level == 2 && meta.is_file() && s.ends_with(".mp4") && s.contains(" · Toma ") {
+                total += meta.len();
+            } else if level < 2 && meta.is_dir() {
+                if s.starts_with("Pantalla ") || s.starts_with("Ventana ") {
+                    total += scan(&e.path(), 2, budget);
+                } else if level == 0
+                    && s.len() == 7
+                    && s.as_bytes()[4] == b'-'
+                    && s.bytes().filter(u8::is_ascii_digit).count() == 6
+                {
+                    total += scan(&e.path(), 1, budget);
+                }
+            }
+        }
+        total
+    }
+    scan(dir, 0, &mut 20000)
+}
+#[test]
+fn storage_only_counts_takes_and_prunes_waveforms() {
+    let root = booki_media::folder(&std::env::temp_dir(), "session-test").unwrap();
+    let session = root.join("2026-04").join("Ventana 2026-04-06");
+    fs::create_dir_all(&session).unwrap();
+    fs::write(session.join("Ventana · Día · Toma 001.mp4"), [0; 23]).unwrap();
+    fs::write(session.join("other.mp4"), [1; 128]).unwrap();
+    for i in 0..5 {
+        fs::write(root.join(format!("{i:016x}.peaks")), []).unwrap();
+    }
+    prune(&root, 2);
+    assert_eq!(files(&root, "peaks").len(), 2);
+    assert_eq!(recordings(&root), 23);
+    fs::remove_dir_all(root).unwrap();
+}
 #[test]
 fn cache_listing_never_includes_projects_or_unrelated_files() {
     let dir = booki_media::folder(&std::env::temp_dir(), "wave-cache-test").unwrap();

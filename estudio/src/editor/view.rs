@@ -31,6 +31,7 @@ impl Editor {
         };
         put(4, rect(225, 13, 88, 34), "Abrir", "\u{e8e5}");
         put(5, rect(320, 13, 132, 34), "Guardar como", "\u{e74e}");
+        put(14, rect(459, 13, 116, 34), "Recientes", "\u{e823}");
         put(7, rect(w - 278, 13, 110, 34), "Espacio", "\u{eda2}");
         put(3, rect(w - 158, 12, 142, 36), "Exportar MP4", "\u{e898}");
         put(0, rect(23, 122, 180, 34), "Añadir vídeo", "\u{e710}");
@@ -113,7 +114,7 @@ impl Editor {
             format!("Autoguardado   {} s", self.auto)
         };
         c.text(
-            rect(472, 12, w - 755, 34),
+            rect(590, 12, w - 880, 34),
             &auto,
             if self.pending_save { GOLD } else { DIM },
             13,
@@ -323,7 +324,7 @@ impl Editor {
         let mut t = self.origin() / step * step;
         while t <= self.origin() + self.span / self.zoom {
             let xx = self.px(t);
-            if xx >= LEFT {
+            if xx >= LEFT && xx + 65 < w - 14 {
                 c.text(rect(xx, top - 33, 81, 24), &clock(t), DIM, 12);
                 c.block(rect(xx, top - 8, 1, h - top - 25), LINE, 0);
             }
@@ -438,7 +439,31 @@ impl Editor {
             c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
             c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
         }
-        c.text(rect(21, h - 27, w - 226, 24), self.status, DIM, 13);
+        let tip = match self.hover {
+            Some(0) => "Añadir vídeo    ·    Ctrl + I",
+            Some(1) => "Deshacer    ·    Ctrl + Z",
+            Some(2) => "Rehacer    ·    Ctrl + Y",
+            Some(3) => "Exportar una copia sin cambiar los archivos originales",
+            Some(4) => "Abrir proyecto    ·    Ctrl + O",
+            Some(5) => "Guardar una versión nueva del proyecto    ·    Ctrl + S",
+            Some(6) => "Reproducir o pausar    ·    Espacio",
+            Some(7) => "Revisar almacenamiento y limpiar la caché",
+            Some(8) => "Retroceder un segundo",
+            Some(9) => "Avanzar un segundo",
+            Some(10) => "Ajustar los bordes de las capas al cursor y a otras capas",
+            Some(11 | 12) => "Zoom del montaje    ·    Ctrl + rueda del ratón",
+            Some(13) => "Mostrar el montaje completo",
+            Some(14) => "Abrir un proyecto reciente o vaciar la lista local",
+            Some(20) => "Bajar el volumen un 5 %",
+            Some(21) => "Subir el volumen un 5 %",
+            _ => self.status,
+        };
+        c.text(
+            rect(21, h - 27, w - 226, 24),
+            if self.job.is_some() { self.status } else { tip },
+            DIM,
+            13,
+        );
         c.text(
             rect(w - 190, h - 27, 180, 24),
             if self.dirty {

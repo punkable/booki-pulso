@@ -467,6 +467,7 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
 
 pub const RATE: u64 = 24;
 pub struct Preview {
+    pub rate: u64,
     pub at: u64,
     pub end: u64,
     pub w: u32,
@@ -477,19 +478,29 @@ pub struct Preview {
 impl Preview {
     pub fn frame(&self, time: u64) -> &[u8] {
         let n = (self.w * self.h * 4) as usize;
-        let i = (time.saturating_sub(self.at) * RATE / 1000) as usize;
+        let i = (time.saturating_sub(self.at) * self.rate / 1000) as usize;
         let start = i.min(self.pixels.len() / n - 1) * n;
         &self.pixels[start..start + n]
     }
 }
 /// Bound decoding to two seconds, skipping layers outside the current interval.
 pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, false)
+    decode(exe, format, clips, at, false, RATE)
 }
 pub fn still(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
-    decode(exe, format, clips, at, true)
+    decode(exe, format, clips, at, true, RATE)
 }
-fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> io::Result<Preview> {
+pub fn reduced(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
+    decode(exe, format, clips, at, false, 12)
+}
+fn decode(
+    exe: &Path,
+    format: Export,
+    clips: &[Clip],
+    at: u64,
+    still: bool,
+    rate: u64,
+) -> io::Result<Preview> {
     let duration = length(clips)
         .saturating_sub(at)
         .min(if still { 41 } else { 2000 });
@@ -518,7 +529,7 @@ fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> i
         layer.end = c.end.min(layer.start + duration - layer.at);
         active.push(layer)
     }
-    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, RATE as u32)?;
+    let (mut cmd, audio) = compose(exe, format, &active, (w, h), duration, rate as u32)?;
     let t = format!("{duration}ms");
     cmd.args([
         "-loglevel",
@@ -549,6 +560,7 @@ fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> i
         return Err(invalid());
     }
     Ok(Preview {
+        rate,
         at,
         end: at + duration,
         w,

@@ -24,6 +24,7 @@ use windows_sys::Win32::{
     },
 };
 const LEFT: i32 = 142;
+mod output;
 mod player;
 use booki_estudio::{
     storage,
@@ -153,6 +154,7 @@ impl Editor {
         self.status = "Abriendo proyecto…";
         self.job(hwnd, move || {
             let (format, clips) = load_project(&exe, &path)?;
+            let _ = storage::remember(&path);
             Ok(Done::Project(format, clips))
         });
     }
@@ -285,6 +287,48 @@ impl Editor {
                 };
                 self.seek(hwnd, pos, false);
             }
+            14 => {
+                let paths = storage::projects();
+                if paths.is_empty() {
+                    self.status = "Los proyectos abiertos o guardados aparecerán aquí.";
+                    return;
+                }
+                let item = unsafe {
+                    let menu = CreatePopupMenu();
+                    for (idx, path) in paths.iter().enumerate() {
+                        let name = path
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .replace('&', "&&");
+                        AppendMenuW(menu, MF_STRING, idx + 1, wide(&name).as_ptr());
+                    }
+                    AppendMenuW(menu, MF_SEPARATOR, 0, null());
+                    AppendMenuW(
+                        menu,
+                        MF_STRING,
+                        50,
+                        wide("Olvidar la lista sin borrar proyectos").as_ptr(),
+                    );
+                    let mut point = POINT { x: 458, y: 48 };
+                    ClientToScreen(hwnd, &mut point);
+                    let result =
+                        TrackPopupMenu(menu, TPM_RETURNCMD, point.x, point.y, 0, hwnd, null());
+                    DestroyMenu(menu);
+                    result
+                };
+                if item == 50 {
+                    self.status = if storage::forget().is_ok() {
+                        "Lista vaciada. Se conservan los proyectos."
+                    } else {
+                        "No se pudo vaciar la lista."
+                    }
+                } else if item > 0
+                    && let Some(path) = paths.get(item as usize - 1)
+                {
+                    self.replace_project(hwnd, path.clone())
+                }
+            }
             15 => {
                 if let Some(folder) = storage::root()
                     .map(|d| d.join("recovery"))
@@ -323,7 +367,9 @@ impl Editor {
                     }
                     let (format, clips) = (self.format, self.clips.clone());
                     self.job(hwnd, move || {
-                        save_project(&path, format, &clips).map(|_| Done::Written)
+                        save_project(&path, format, &clips)?;
+                        let _ = storage::remember(&path);
+                        Ok(Done::Written)
                     });
                 }
             }
@@ -932,6 +978,18 @@ mod pictures {
             )
         };
         assert!(!hwnd.is_null());
+        ui.down(hwnd, ui.width - 180, 183, false);
+        assert_eq!(ui.clips[1].gain, 75);
+        ui.down(hwnd, ui.width - 38, 183, false);
+        assert_eq!(ui.clips[1].gain, 80);
+        ui.down(hwnd, 260, ui.top() - 62, false);
+        assert!(!ui.snap);
+        ui.down(hwnd, 260, ui.top() - 62, false);
+        assert!(ui.snap);
+        ui.down(hwnd, ui.width - 118, ui.top() - 62, false);
+        assert_eq!(ui.zoom, 2);
+        ui.down(hwnd, ui.width - 60, ui.top() - 62, false);
+        assert_eq!(ui.zoom, 1);
         ui.down(hwnd, LEFT, ui.top() - 20, false);
         ui.action(hwnd, 6);
         let start = std::time::Instant::now();
@@ -942,6 +1000,14 @@ mod pictures {
         }
         ui.action(hwnd, 6);
         assert!(!ui.player.playing);
+        ui.selected = 2;
+        ui.format = Export::vertical(Resolution::FullHd);
+        ui.player.pos = 4700;
+        ui.player.current =
+            Some(booki_estudio::timeline::still(&ui.exe, ui.format, &ui.clips, 4700).unwrap());
+        ui.zoom = 2;
+        ui.divider = 50;
+        screenshot("vertical.png", ui.width, ui.height, |dc| ui.draw(dc));
         unsafe {
             DestroyWindow(hwnd);
         }

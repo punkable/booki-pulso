@@ -1,31 +1,25 @@
+use super::output::Output;
 use super::*;
 use booki_estudio::timeline::{Preview, length, preview};
 use std::{sync::Arc, time::Instant};
-use windows_sys::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
 
 #[derive(Default)]
 pub(super) struct Player {
     pub pos: u64,
     pub playing: bool,
+    reduced: bool,
+    requested: Option<Instant>,
     pub current: Option<Preview>,
     started: Option<Instant>,
     pending: Option<Receiver<io::Result<Preview>>>,
-    sound: Vec<u8>,
+    sound: Option<Output>,
+    next: Option<Preview>,
     ticket: Option<Arc<()>>,
-}
-impl Drop for Player {
-    fn drop(&mut self) {
-        self.silence()
-    }
 }
 impl Player {
     fn silence(&mut self) {
-        if !self.sound.is_empty() {
-            unsafe {
-                PlaySoundW(null(), null_mut(), 0);
-            }
-            self.sound.clear();
-        }
+        self.sound = None;
+        self.next = None;
     }
     pub fn pause(&mut self, hwnd: HWND) {
         self.silence();
@@ -51,6 +45,7 @@ impl Editor {
             pos.min(len - 1)
         };
         self.player.playing = play;
+        self.player.reduced = false;
         self.request(self.player.pos);
         self.status = "Preparando vista previa…";
         unsafe {
@@ -64,6 +59,8 @@ impl Editor {
         let ticket = Arc::downgrade(&owner);
         self.player.ticket = Some(owner);
         let playing = self.player.playing;
+        self.player.requested = Some(Instant::now());
+        let reduced = self.player.reduced;
         let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
         std::thread::spawn(move || {
             static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -71,7 +68,9 @@ impl Editor {
             if ticket.strong_count() == 0 {
                 return;
             }
-            let _ = tx.send(if playing {
+            let _ = tx.send(if playing && reduced {
+                booki_estudio::timeline::reduced(&exe, format, &clips, at)
+            } else if playing {
                 preview(&exe, format, &clips, at)
             } else {
                 booki_estudio::timeline::still(&exe, format, &clips, at)
@@ -81,57 +80,74 @@ impl Editor {
     pub fn tick(&mut self, hwnd: HWND) {
         let p = &mut self.player;
         let len = length(&self.clips);
+        if let Some(rx) = &p.pending {
+            match rx.try_recv() {
+                Ok(Ok(mut v)) => {
+                    if p.playing
+                        && p.requested
+                            .take()
+                            .is_some_and(|t| t.elapsed().as_millis() > 1600)
+                    {
+                        p.reduced = true;
+                    }
+                    if let Some(sound) = &p.sound {
+                        sound.queue(std::mem::take(&mut v.pcm), v.end - v.at);
+                    }
+                    p.next = Some(v);
+                    p.pending = None;
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                _ => {
+                    p.pause(hwnd);
+                    self.status = "No se pudo reproducir este tramo.";
+                    return;
+                }
+            }
+        }
+        if p.sound.as_ref().is_some_and(Output::failed) {
+            self.status = "Reproduciendo sin salida de audio.";
+        }
+        let mut anchor = Instant::now();
         if let (Some(start), Some(chunk)) = (p.started, &p.current) {
             p.pos = (chunk.at + start.elapsed().as_millis() as u64).min(chunk.end);
             if p.pos < chunk.end {
                 return;
             }
-            p.silence();
-            p.started = None;
             if p.pos >= len {
                 p.pause(hwnd);
                 self.status = "Fin de la reproducción.";
                 return;
             }
+            if p.next.is_none() {
+                p.started = None;
+                return;
+            }
+            anchor = start + std::time::Duration::from_millis(chunk.end - chunk.at);
         }
-        let Some(rx) = &p.pending else { return };
-        match rx.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => (),
-            Ok(Ok(chunk)) => {
-                p.pending = None;
-                let end = chunk.end;
-                p.current = Some(chunk);
-                if !p.playing {
-                    p.pause(hwnd);
-                    self.status = "Pausa";
-                    return;
-                }
-                let pcm = &p.current.as_ref().unwrap().pcm;
-                self.status = "Reproduciendo    ·    Espacio para pausar";
-                if !pcm.is_empty() {
-                    p.sound = crate::cues::pcm_header((pcm.len() / 2) as u32, 2);
-                    p.sound.extend_from_slice(pcm);
-                    // The allocation is kept alive until PlaySoundW is stopped.
-                    if unsafe {
-                        PlaySoundW(
-                            p.sound.as_ptr().cast(),
-                            null_mut(),
-                            SND_ASYNC | SND_MEMORY | SND_NODEFAULT,
-                        )
-                    } == 0
-                    {
-                        self.status = "Reproduciendo sin salida de audio.";
-                    }
-                }
-                p.started = Some(Instant::now());
-                if end < len {
-                    self.request(end)
-                }
-            }
-            _ => {
-                p.pause(hwnd);
-                self.status = "No se pudo reproducir este tramo."
-            }
+        let Some(mut chunk) = p.next.take() else {
+            return;
+        };
+        let end = chunk.end;
+        if !p.playing {
+            p.current = Some(chunk);
+            p.pause(hwnd);
+            self.status = "Pausa    ·    Espacio para reproducir";
+            return;
+        }
+        if p.sound.is_none() && self.clips.iter().any(|c| c.audio) {
+            let sound = Output::start();
+            sound.queue(std::mem::take(&mut chunk.pcm), chunk.end - chunk.at);
+            p.sound = Some(sound);
+        }
+        p.current = Some(chunk);
+        self.status = if p.reduced {
+            "Vista previa ligera   ·   12 fps   ·   La exportación conserva su calidad"
+        } else {
+            "Reproduciendo    ·    Espacio para pausar"
+        };
+        p.started = Some(anchor);
+        if end < len {
+            self.request(end)
         }
     }
 }

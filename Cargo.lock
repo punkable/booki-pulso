@@ -25,6 +25,8 @@ dependencies = [
  "embed-resource",
  "serde",
  "serde_json",
+ "wasapi",
+ "windows-core",
  "windows-sys",
 ]
 

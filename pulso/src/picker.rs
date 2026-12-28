@@ -39,6 +39,8 @@ struct Picker {
     scroll: usize,
     selected: Option<usize>,
     done: bool,
+    wgc: bool,
+    available: bool,
     thumb: isize,
     hover: Option<usize>,
     quality: String,
@@ -77,6 +79,7 @@ unsafe extern "system" fn collect(hwnd: HWND, _: LPARAM) -> i32 {
 mod native;
 use native::*;
 use windows_sys::Win32::Graphics::Dwm::*;
+const ENGINE: RECT = rect(342, 19, 282, 32);
 const START: RECT = rect(610, 432, 190, 44);
 const REFRESH: RECT = rect(276, 90, 36, 34);
 const SCREEN: RECT = rect(358, 110, 416, 234);
@@ -118,6 +121,21 @@ fn paint(dc: HDC, p: &Picker) {
     c.logo(25, 19);
     c.text(rect(66, 14, 90, 40), "Pulso", INK, -22);
     c.text(rect(135, 14, 150, 40), "Vídeo por Booki", DIM, 14);
+    if p.available {
+        c.block(ENGINE, if p.wgc { 0x3a3930 } else { CARD }, 9);
+        c.icon(
+            rect(345, 19, 34, 32),
+            if p.wgc { "\u{e73e}" } else { "\u{e739}" },
+            if p.wgc { MINT } else { DIM },
+            14,
+        );
+        c.text(
+            rect(381, 19, 240, 32),
+            "Windows Graphics Capture · Beta",
+            INK,
+            -14,
+        );
+    }
     c.block(rect(641, 19, 159, 32), PANEL, 16);
     c.block(rect(655, 31, 8, 8), MINT, 4);
     c.text(rect(674, 19, 120, 32), "Preparar captura", INK, -14);
@@ -294,6 +312,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 }
                 let close = APP.with(|p| {
                     let mut p = p.borrow_mut();
+                    if p.available && msg == WM_LBUTTONDOWN && inside(ENGINE, x, y) {
+                        p.wgc = !p.wgc;
+                    }
                     let before = p.selected;
                     if msg == WM_MOUSEWHEEL {
                         p.scroll = p
@@ -335,10 +356,16 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         0
     }
 }
-pub fn choose(fps: &str, height: &str, sound: &str) -> io::Result<Option<Target>> {
+pub fn choose(
+    fps: &str,
+    height: &str,
+    sound: &str,
+    available: bool,
+) -> io::Result<Option<(Target, bool)>> {
     unsafe {
         APP.with(|v| {
             let mut p = v.borrow_mut();
+            p.available = available;
             p.quality = format!("{height}p    /    {fps} fps");
             p.silent = sound == "silent";
             p.sound = match sound {
@@ -393,7 +420,7 @@ pub fn choose(fps: &str, height: &str, sound: &str) -> io::Result<Option<Target>
         Ok(APP.with(|p| {
             let p = p.borrow();
             if p.done {
-                Some(p.rows[p.selected?].0)
+                Some((p.rows[p.selected?].0, p.wgc))
             } else {
                 None
             }

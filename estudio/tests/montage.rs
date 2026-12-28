@@ -88,6 +88,11 @@ fn synthetic_montage() {
     assert!(still.pcm.is_empty());
     let first = preview(&exe, view, &loaded, 0).unwrap();
     assert_ne!(first.frame(0), first.frame(800));
+    let reduced = booki_estudio::timeline::reduced(&exe, view, &loaded, 0).unwrap();
+    assert_eq!(reduced.rate, 12);
+    assert!(reduced.pixels.len() < first.pixels.len());
+    assert_eq!(reduced.pcm, first.pcm);
+    assert_eq!(first.pcm.len(), 384000);
     assert!(first.pcm.iter().any(|v| *v != 0));
     let last = preview(&exe, view, &loaded, 1800).unwrap();
     assert!(last.pcm.is_empty());

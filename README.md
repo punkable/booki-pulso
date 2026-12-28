@@ -52,7 +52,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 
 Para verificar vídeo y audio generados sin capturar el escritorio, instala FFmpeg y FFprobe, ejecuta `cargo build --workspace --locked` y después `python tests/roundtrip.py`. Las pruebas no necesitan micrófono ni acceso a documentos.
 
-El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos temporales de vídeo y PCM sin cifrar dentro de la carpeta de sesión. Si se interrumpe la escritura, pueden quedar archivos recuperables en .pulso. No usar con información sensible durante las pruebas. La captura de ventana usa GDI y puede dar una imagen negra en juegos con presentación exclusiva o contenido protegido. No cambia a la pantalla completa si pierde la ventana. La vista previa del segundo monitor se reserva para la captura de pantalla. El ajuste automático durante la toma sigue pendiente.
+El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos temporales de vídeo y PCM sin cifrar dentro de la carpeta de sesión. Si se interrumpe la escritura, pueden quedar archivos recuperables en .pulso. No usar con información sensible durante las pruebas. Por defecto la captura de ventana usa GDI y puede dar una imagen negra en juegos con presentación exclusiva o contenido protegido. No cambia a la pantalla completa si pierde la ventana. Si FFmpeg admite la selección explícita por identificador, puedes probar Windows Graphics Capture desde el selector. La miniatura del selector la proporciona Windows y puede diferir del resultado grabado. La vista previa del segundo monitor se reserva para la captura de pantalla. El ajuste automático durante la toma sigue pendiente.
 
 ## Del dock a Estudio
 
@@ -89,3 +89,12 @@ Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto 
 En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
 
 Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Esto afecta a la codificación, no a toda la composición.
+
+
+## Controles del montaje
+
+El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades de audio o vídeo. Desliza el separador bajo el visor para cambiar su tamaño. Usa Ctrl y la rueda para ampliar alrededor del cursor de reproducción. El imán acerca los bordes al cursor y a las otras capas. La reproducción reduce la vista previa a 12 fps si preparar dos segundos tarda más de 1,6 segundos.
+
+**Recientes** conserva hasta diez rutas en el archivo local `recent.json` de Estudio. Puedes olvidar la lista sin eliminar el material. **Espacio** calcula las tomas reconocidas en la carpeta actual y limita la caché a 2 048 formas de onda de 2 KiB. Las miniaturas del editor se quedan en memoria.
+
+También hay opciones de codificación H.265 y AV1 por hardware. Si ninguna GPU supera la prueba inicial de ese formato, se vuelve a H.264 por CPU. La disponibilidad depende del equipo, sus controladores y la compilación de FFmpeg.

@@ -40,6 +40,8 @@ struct Recorder {
     work: PathBuf,
     #[cfg(windows)]
     target: Option<picker::Target>,
+    #[cfg(windows)]
+    wgc: bool,
     label: &'static str,
     source: Option<(i32, i32)>,
     encoder: Vec<&'static str>,
@@ -63,7 +65,21 @@ impl Recorder {
         }
         let raw = self.work.join("capture.mkv");
         let mut cmd = ffmpeg(&self.exe)?;
-        if let Some((w, h)) = self.source {
+        let width = if self.height == "1440" { 2560 } else { 1920 };
+        #[cfg(windows)]
+        let graphics = self.target.filter(|_| self.wgc).map(|t| t.id);
+        #[cfg(not(windows))]
+        let graphics: Option<usize> = None;
+        #[cfg(windows)]
+        if self.target.is_some_and(|t| t.size().is_none()) {
+            return Err(error());
+        }
+        if let Some(id) = graphics {
+            if id == 0 {
+                return Err(error());
+            }
+            cmd.args(["-filter_complex",&format!("gfxcapture=hwnd={id}:max_framerate={}:width={width}:height={}:resize_mode=scale_aspect:dup_frames=1,hwdownload,format=bgra,fps={},format=yuv420p",self.fps,self.height,self.fps)]);
+        } else if let Some((w, h)) = self.source {
             #[cfg(windows)]
             let (w, h, input) = match self.target {
                 Some(target) => {
@@ -105,13 +121,14 @@ impl Recorder {
                 "-shortest",
             ]);
         }
-        let width = if self.height == "1440" { 2560 } else { 1920 };
-        let scale = format!(
-            "scale={width}:{}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
-            self.height, self.height
-        );
-        cmd.args(["-vf", &scale])
-            .args(&self.encoder)
+        if graphics.is_none() {
+            let scale = format!(
+                "scale={width}:{}:force_original_aspect_ratio=decrease:force_divisible_by=2,pad={width}:{}:(ow-iw)/2:(oh-ih)/2,setsar=1",
+                self.height, self.height
+            );
+            cmd.args(["-vf", &scale]);
+        }
+        cmd.args(&self.encoder)
             .args([
                 "-flush_packets",
                 "1",
@@ -161,11 +178,10 @@ impl Recorder {
         for a in &part.audio {
             let _ = a.stop.send(());
         }
-        part.child
-            .stdin
-            .take()
-            .ok_or_else(error)?
-            .write_all(b"q\n")?;
+        if let Some(mut input) = part.child.stdin.take() {
+            // Graphics Capture can close its input before we send the stop signal.
+            let _ = input.write_all(b"q\n");
+        }
         let now = Instant::now();
         loop {
             if let Some(status) = part.child.try_wait()? {
@@ -325,16 +341,26 @@ fn worker() -> io::Result<()> {
         _ => return Err(error()),
     };
     #[cfg(windows)]
-    let target = if mode == "--window" {
-        match picker::choose(&fps, &height, &sound)? {
-            Some(choice) => Some(choice),
+    let (target, wgc) = if mode == "--window" {
+        let available = ffmpeg(&exe)?
+            .args(["-h", "filter=gfxcapture"])
+            .stdout(Stdio::piped())
+            .output()
+            .is_ok_and(|o| {
+                let text = String::from_utf8_lossy(&o.stdout);
+                ["hwnd", "dup_frames", "scale_aspect", "max_framerate"]
+                    .iter()
+                    .all(|k| text.contains(k))
+            });
+        match picker::choose(&fps, &height, &sound, available)? {
+            Some((choice, wgc)) => (Some(choice), wgc),
             None => {
                 println!("CANCELLED");
                 return Ok(());
             }
         }
     } else {
-        None
+        (None, false)
     };
     let label = if mode == "--window" {
         "Ventana"
@@ -367,6 +393,8 @@ fn worker() -> io::Result<()> {
         label,
         #[cfg(windows)]
         target,
+        #[cfg(windows)]
+        wgc,
         fps,
         height,
         sound,
@@ -400,8 +428,14 @@ fn worker() -> io::Result<()> {
             Err(mpsc::RecvTimeoutError::Disconnected) => "STOP".into(),
             Err(_) => {
                 if let Some(part) = r.part.as_mut() {
-                    if part.child.try_wait()?.is_some() {
-                        return Err(error());
+                    if let Some(status) = part.child.try_wait()? {
+                        if !status.success() {
+                            return Err(error());
+                        }
+                        r.save()?;
+                        let _ = fs::remove_dir(&r.work);
+                        println!("INTERRUPTED");
+                        return Ok(());
                     }
                     if part.audio.iter().any(|a| a.worker.is_finished()) {
                         r.save()?;

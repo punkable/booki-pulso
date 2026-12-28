@@ -31,7 +31,9 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --workspace --bins preview_ -- --ignored
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          foreach ($name in 'pulso','estudio') {
+          $options = ffmpeg -hide_banner -h filter=gfxcapture 2>&1 | Out-String
+          Write-Output "Window backend options: hwnd=$($options.Contains('hwnd')) duplication=$($options.Contains('dup_frames')) aspect=$($options.Contains('scale_aspect'))"
+          foreach ($name in 'pulso','estudio','vertical') {
             $file = Join-Path ([IO.Path]::GetTempPath()) "$name.png"
             $png = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
             for ($i = 0; $i -lt $png.Length; $i += 6000) {
