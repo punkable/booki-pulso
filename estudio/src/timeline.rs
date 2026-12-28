@@ -357,7 +357,19 @@ fn compose(
     let mut audio = String::new();
     let mut audios = 0;
     let mut layer = 0;
-    for (i, c) in render_segments(clips).iter().enumerate() {
+    let segments = render_segments(clips);
+    // Limit concurrent decoder sessions. Keep short scrubs on the CPU so
+    // opening a device never costs more than decoding the requested frame.
+    let accelerate = duration >= 1000
+        && segments.iter().filter(|c| c.video).count() <= 2
+        && matches!(
+            std::env::var("PULSO_ENCODER").as_deref(),
+            Ok("nvidia" | "amd" | "intel" | "hevc" | "av1" | "auto")
+        );
+    for (i, c) in segments.iter().enumerate() {
+        if accelerate && c.video && c.end - c.start >= 1000 {
+            cmd.args(["-hwaccel", "auto"]);
+        }
         cmd.args([
             "-threads",
             "2",

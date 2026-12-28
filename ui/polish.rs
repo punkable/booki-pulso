@@ -78,3 +78,31 @@ pub fn fill(dc: HDC, r: RECT, c: u32, radius: i32, lit: bool) -> bool {
         ok
     }
 }
+pub fn stroke(dc: HDC, points: &[(f32, f32)], color: u32, width: f32) -> bool {
+    if !TOKEN.with(|t| t.0 != 0) {
+        return false;
+    }
+    let mut g = null_mut();
+    let mut pen = null_mut();
+    unsafe {
+        if GdipCreateFromHDC(dc, &mut g) != 0 {
+            return false;
+        }
+        GdipSetSmoothingMode(g, SmoothingModeAntiAlias);
+        let ok = GdipCreatePen1(argb(color), width, UnitPixel, &mut pen) == 0;
+        if ok {
+            GdipSetPenLineCap197819(pen, LineCapRound, LineCapRound, DashCapRound);
+            GdipSetPenLineJoin(pen, LineJoinRound);
+            for line in points.split(|p| p.0.is_nan()).filter(|p| p.len() >= 2) {
+                let mut v = [PointF::default(); 32];
+                for (dest, (x, y)) in v.iter_mut().zip(line) {
+                    *dest = PointF { X: *x, Y: *y };
+                }
+                GdipDrawLines(g, pen, v.as_ptr(), line.len().min(32) as i32);
+            }
+            GdipDeletePen(pen);
+        }
+        GdipDeleteGraphics(g);
+        ok
+    }
+}

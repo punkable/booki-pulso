@@ -1,5 +1,8 @@
 //! Shared Win32 drawing primitives. Fonts are allocated once per UI thread.
+mod look;
 mod polish;
+mod vectors;
+use look::Look;
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -107,6 +110,12 @@ pub struct Canvas(pub HDC);
 impl Canvas {
     /// A fine reflected edge and a soft falloff, matching the dock's polished finish.
     pub fn surface(self, r: RECT, base: u32, edge: u32, radius: i32) {
+        let base = Look::current().color(base);
+        let radius = Look::current().radius(radius);
+        if radius < 2 {
+            self.block(r, base, 0);
+            return;
+        }
         self.block(r, edge, radius);
         let w = r.right - r.left;
         let h = r.bottom - r.top;
@@ -124,6 +133,7 @@ impl Canvas {
         );
     }
     pub fn block(self, r: RECT, c: u32, radius: i32) {
+        let c = Look::current().color(c);
         unsafe {
             SetDCBrushColor(self.0, c);
             let brush = GetStockObject(DC_BRUSH);
@@ -152,7 +162,7 @@ impl Canvas {
     fn label(self, r: RECT, s: &str, c: u32, size: i32, align: u32) {
         unsafe {
             let prev = SelectObject(self.0, font(size));
-            SetTextColor(self.0, c);
+            SetTextColor(self.0, Look::current().color(c));
             let mut bounds = r;
             DrawTextW(
                 self.0,
@@ -171,7 +181,9 @@ impl Canvas {
         self.label(r, s, c, size, DT_CENTER)
     }
     pub fn icon(self, r: RECT, s: &str, c: u32, size: i32) {
-        self.center(r, s, c, 100 + size)
+        if !vectors::icon(self.0, r, s, Look::current().color(c), size) {
+            self.center(r, s, c, 100 + size)
+        }
     }
     pub fn logo(self, x: i32, y: i32) {
         unsafe {
@@ -292,7 +304,7 @@ impl Fade {
         let mut enabled = 0i32;
         unsafe {
             SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
-            if enabled != 0 && SetTimer(hwnd, 6, 16, None) != 0 {
+            if Look::current().animate && enabled != 0 && SetTimer(hwnd, 6, 16, None) != 0 {
                 self.0 = Some(std::time::Instant::now());
             }
         }

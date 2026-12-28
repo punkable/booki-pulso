@@ -1,4 +1,4 @@
-//! Direct manipulation. Dragging only redraws the handles; decode once on release.
+//! Direct manipulation. Dragging uses a throttled, single-flight preview.
 use super::*;
 pub(super) struct Transform {
     clip: Clip,
@@ -149,6 +149,7 @@ impl Editor {
             }
         }
         if t.action == 2 || next.put_key(k) {
+            self.player.drag_dirty |= self.clips[self.selected] != next;
             self.clips[self.selected] = next;
         } else {
             self.status = "Máximo de 16 claves por fragmento.";
@@ -159,10 +160,13 @@ impl Editor {
             return;
         };
         let next = std::mem::replace(&mut self.clips[self.selected], t.clip);
+        self.drag_preview(hwnd);
         if apply && next != self.clips[self.selected] {
             self.checkpoint();
             self.clips[self.selected] = next;
             self.changed(hwnd);
+        } else {
+            self.seek(hwnd, self.player.pos, false);
         }
         unsafe {
             ReleaseCapture();

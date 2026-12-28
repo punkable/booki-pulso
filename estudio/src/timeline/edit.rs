@@ -21,6 +21,7 @@ pub enum Curve {
     EaseIn,
     EaseOut,
     Smooth,
+    Bezier(u8, u8),
 }
 impl Curve {
     pub fn next(self) -> Self {
@@ -28,11 +29,24 @@ impl Curve {
             Self::Linear => Self::EaseIn,
             Self::EaseIn => Self::EaseOut,
             Self::EaseOut => Self::Smooth,
-            Self::Smooth => Self::Linear,
+            Self::Smooth | Self::Bezier(..) => Self::Linear,
         }
     }
-    fn sample(self, v: f64) -> f64 {
+    pub fn handles(self) -> (u8, u8) {
         match self {
+            Self::Linear => (33, 67),
+            Self::EaseIn => (0, 33),
+            Self::EaseOut => (67, 100),
+            Self::Smooth => (0, 100),
+            Self::Bezier(a, b) => (a, b),
+        }
+    }
+    pub fn sample(self, v: f64) -> f64 {
+        match self {
+            Self::Bezier(a, b) => {
+                let s = 1. - v;
+                3. * s * v * (s * f64::from(a) + v * f64::from(b)) / 100. + v * v * v
+            }
             Self::Linear => v,
             Self::EaseIn => v * v,
             Self::EaseOut => v * (2. - v),
@@ -41,6 +55,7 @@ impl Curve {
     }
     fn expression(self, v: &str) -> String {
         match self {
+            Self::Bezier(a, b) => format!("(3*(1-{v})*{v}*((1-{v})*{a}+{v}*{b})/100+pow({v},3))"),
             Self::Linear => v.to_string(),
             Self::EaseIn => format!("pow({v},2)"),
             Self::EaseOut => format!("(1-pow(1-{v},2))"),
@@ -100,7 +115,9 @@ impl Clip {
         true
     }
     pub(super) fn valid_keys(&self) -> bool {
-        (-180..=180).contains(&self.angle)
+        self.curve.handles().0 <= 100
+            && self.curve.handles().1 <= 100
+            && (-180..=180).contains(&self.angle)
             && self.track.is_none_or(|v| usize::from(v) < MAX)
             && self.keys.len() <= 16
             && self.keys.windows(2).all(|p| p[0].ms < p[1].ms)

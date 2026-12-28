@@ -38,7 +38,11 @@ Elige formato y resolución en Estudio antes de abrir **Línea de tiempo**. Cada
 - Arrastra la onda hacia abajo para reducir el volumen y hacia arriba para subirlo. El clic derecho permite separar el audio, reducir ruido, mejorar la voz o escuchar los primeros cuatro segundos de esa pista. La escucha sale por el dispositivo predeterminado y puede entrar en una grabación del PC.
 - Ctrl+Z deshace y Ctrl+Y rehace. La rueda recorre las capas. Exporta a un MP4 nuevo antes de cerrar.
 
-La primera versión del editor nativo está en español y admite doce capas y sesenta pasos de historial en memoria. El proyecto editable no persiste al cerrar. La reproducción completa del montaje aún está pendiente.
+Usa **Espacio** para reproducir o pausar y las flechas para avanzar fotograma a fotograma. En **Animar → Curva** arrastra los dos controles en vertical para ajustar la interpolación entre claves. Los tiempos de control están fijos a un tercio y dos tercios del intervalo.
+
+**Guardar como** crea una versión del proyecto con referencias a los originales. Elige la frecuencia del autoguardado en Booki. Las recuperaciones, la caché y la distribución de paneles se mantienen en el perfil local.
+
+Para probar los mandos sin capturar el escritorio ni tus dispositivos, elige **Ensayar con Pulso** en los ajustes. El ensayo escribe vídeos de prueba con imagen y sonido sintéticos. En Estudio abre **Tomas** para elegir qué añadir al final de la pista principal. La biblioteca lee la carpeta de grabación configurada y prepara miniaturas por páginas.
 
 ## Verificación local
 

@@ -8,6 +8,8 @@ pub(super) struct Player {
     pub pos: u64,
     pub playing: bool,
     reduced: bool,
+    drag_at: Option<Instant>,
+    pub drag_dirty: bool,
     requested: Option<Instant>,
     pub current: Option<Preview>,
     started: Option<Instant>,
@@ -53,6 +55,39 @@ impl Editor {
         self.status = "Preparando vista previa…";
         unsafe {
             SetTimer(hwnd, 2, 33, None);
+        }
+    }
+    // At most one in-flight preview and one latest transform. Slow devices
+    // naturally limit the refresh rate without building a queue of decodes.
+    pub fn drag_preview(&mut self, hwnd: HWND) {
+        if self.transform.is_none() {
+            self.player.drag_dirty = false;
+            self.player.drag_at = None;
+            unsafe {
+                KillTimer(hwnd, 7);
+            }
+            return;
+        }
+        if !self.player.drag_dirty {
+            return;
+        }
+        if self.player.drag_at.is_none() {
+            unsafe {
+                SetTimer(hwnd, 7, 75, None);
+            }
+        }
+        if self.player.pending.is_none()
+            && self
+                .player
+                .drag_at
+                .is_none_or(|t| t.elapsed().as_millis() >= 100)
+        {
+            self.player.drag_dirty = false;
+            self.player.drag_at = Some(Instant::now());
+            self.request(self.player.pos);
+            unsafe {
+                SetTimer(hwnd, 2, 32, None);
+            }
         }
     }
     fn request(&mut self, at: u64) {

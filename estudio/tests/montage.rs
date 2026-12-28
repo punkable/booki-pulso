@@ -78,7 +78,7 @@ fn synthetic_montage() {
     let format = Export::vertical(Resolution::FullHd);
     let mut layer = animated.drag(Handle::Right, -1000);
     layer.angle = 12;
-    layer.curve = booki_estudio::timeline::Curve::Smooth;
+    layer.curve = booki_estudio::timeline::Curve::Bezier(0, 100);
     assert_eq!(layer.key(250).alpha, 94);
     let document = dir.join("keys.pulso");
     let notes = booki_estudio::notes::Notes {

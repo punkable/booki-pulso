@@ -36,6 +36,17 @@ impl Editor {
             if self.notes.sixty { "60 fps" } else { "30 fps" },
             "",
         );
+        put(
+            17,
+            rect(m + 145 + d, 76, 35, 30),
+            "",
+            if self.layout.list {
+                "\u{e80a}"
+            } else {
+                "\u{e8fd}"
+            },
+        );
+        put(16, rect(582, 13, 101, 34), "Tomas", "\u{e8b9}");
         put(4, rect(225, 13, 88, 34), "Abrir", "\u{e8e5}");
         put(5, rect(320, 13, 132, 34), "Guardar como", "\u{e74e}");
         put(14, rect(459, 13, 116, 34), "Recientes", "\u{e823}");
@@ -91,42 +102,53 @@ impl Editor {
             }
             if self.animation && clip.video {
                 let k = clip.key(self.notes.time(self.notes.frame(self.player.pos)));
-                put(
-                    40,
-                    rect(x, 117, 180 + d, 31),
-                    if clip.keys.iter().any(|v| v.ms == k.ms) {
-                        "Quitar clave"
-                    } else {
-                        "Añadir clave"
-                    },
-                    "\u{e734}",
-                );
+                if !self.graph_open {
+                    put(
+                        40,
+                        rect(x, 117, 180 + d, 31),
+                        if clip.keys.iter().any(|v| v.ms == k.ms) {
+                            "Quitar clave"
+                        } else {
+                            "Añadir clave"
+                        },
+                        "\u{e734}",
+                    );
+                }
                 use booki_estudio::timeline::Curve;
                 put(
+                    54,
+                    rect(x, 289, 86 + d, 30),
+                    if self.graph_open { "Valores" } else { "Curva" },
+                    "",
+                );
+                put(
                     53,
-                    rect(x, 289, 180 + d, 30),
+                    rect(x + 90 + d, 289, 90, 30),
                     match clip.curve {
                         Curve::Linear => "Lineal",
                         Curve::EaseIn => "Acelerar",
                         Curve::EaseOut => "Frenar",
                         Curve::Smooth => "Suavizar",
+                        Curve::Bezier(..) => "Manual",
                     },
-                    "\u{e8ab}",
+                    "",
                 );
-                for j in 0..4 {
-                    let y = 154 + j * 33;
-                    put(
-                        41 + 2 * j as usize,
-                        rect(x + 119 + d, y, 28, 27),
-                        "",
-                        "\u{e738}",
-                    );
-                    put(
-                        42 + 2 * j as usize,
-                        rect(x + 151 + d, y, 28, 27),
-                        "",
-                        "\u{e710}",
-                    );
+                if !self.graph_open {
+                    for j in 0..4 {
+                        let y = 154 + j * 33;
+                        put(
+                            41 + 2 * j as usize,
+                            rect(x + 119 + d, y, 28, 27),
+                            "",
+                            "\u{e738}",
+                        );
+                        put(
+                            42 + 2 * j as usize,
+                            rect(x + 151 + d, y, 28, 27),
+                            "",
+                            "\u{e710}",
+                        );
+                    }
                 }
             } else if clip.audio {
                 put(20, rect(x, 172, 34, 30), "", "\u{e738}");
@@ -162,15 +184,28 @@ impl Editor {
         }
         buttons
     }
-    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+    // Hit testing and drawing share the same visible cells at any splitter position.
+    fn media_cells(&self) -> impl Iterator<Item = (usize, RECT)> + '_ {
         let (m, _, d) = self.columns();
-        if (m..m + 180 + d).contains(&x) && (168..self.top() - 132).contains(&y) {
-            let index = self.media_scroll + ((y - 168) / 61) as usize;
-            if index < self.clips.len()
-                && 168 + (index - self.media_scroll) as i32 * 61 + 56 <= self.top() - 132
-            {
-                return Some(index + 100);
-            }
+        let cols = if self.layout.list { 1 } else { 2 };
+        let w = (186 + d) / cols - 6;
+        let h = if self.layout.list {
+            55
+        } else {
+            (w * 9 / 16 + 29).min((self.top() - 300).max(76))
+        };
+        (self.media_scroll..self.clips.len())
+            .enumerate()
+            .map(move |(n, i)| {
+                let x = m + n as i32 % cols * (w + 6);
+                let y = 168 + n as i32 / cols * (h + 6);
+                (i, rect(x, y, w, h))
+            })
+            .take_while(|(_, r)| r.bottom <= self.top() - 132)
+    }
+    pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        if let Some((i, _)) = self.media_cells().find(|(_, r)| inside(*r, x, y)) {
+            return Some(i + 100);
         }
         self.controls()
             .into_iter()
@@ -196,7 +231,7 @@ impl Editor {
             format!("Auto · {} s", self.auto)
         };
         c.text(
-            rect(594, 10, (w - 964).max(0), 34),
+            rect(693, 10, (w - 1062).max(0), 34),
             &auto,
             if self.pending_save { GOLD } else { DIM },
             13,
@@ -210,55 +245,77 @@ impl Editor {
         }
         c.icon(rect(m, 75, 22, 32), "\u{e8b9}", GOLD, 15);
         c.text(rect(m + 29, 75, 110, 32), "Medios", INK, -16);
-        c.block(rect(m + 146 + d, 79, 32, 24), CARD, 12);
         c.center(
-            rect(m + 142 + d, 79, 38, 26),
+            rect(m + 96 + d, 79, 43, 25),
             &self.clips.len().to_string(),
             DIM,
-            -14,
+            13,
         );
-        for (i, clip) in self.clips.iter().enumerate().skip(self.media_scroll) {
-            let y = 168 + (i - self.media_scroll) as i32 * 61;
-            if y + 56 > b - 52 {
-                break;
-            }
+        for (i, cell) in self.media_cells() {
+            let clip = &self.clips[i];
             let active = i == self.selected;
-            c.block(
-                rect(m, y, 180 + d, 55),
-                if active {
-                    0x293240
-                } else if self.hover == Some(i + 100) {
-                    LINE
-                } else {
-                    0x252220
-                },
-                9,
+            let hover = self.hover == Some(i + 100);
+            let (x, y, w, h) = (
+                cell.left,
+                cell.top,
+                cell.right - cell.left,
+                cell.bottom - cell.top,
             );
-            if active {
-                c.block(rect(m, y + 10, 3, 35), GOLD, 1);
-            }
-            let r = rect(m + 9, y + 10, 62, 35);
+            let fill = if active {
+                0x293240
+            } else if hover {
+                LINE
+            } else {
+                CARD
+            };
+            c.block(cell, if active { GOLD } else { fill }, 9);
+            c.block(rect(x + 1, y + 1, w - 2, h - 2), fill, 8);
+            let r = if self.layout.list {
+                rect(x + 6, y + 9, 65, 37)
+            } else {
+                let pw = (w - 8).min((h - 28) * 16 / 9);
+                rect(x + (w - pw) / 2, y + 4, pw, pw * 9 / 16)
+            };
             if clip.video {
                 c.image(r, &clip.poster, 96, 54);
+            } else if !clip.peaks.is_empty() {
+                let width = (r.right - r.left) as usize;
+                for n in (0..width).step_by(3) {
+                    let amp = i32::from(clip.peaks[n * clip.peaks.len() / width]);
+                    let half = (amp * (r.bottom - r.top) / 256).max(1);
+                    c.block(
+                        rect(
+                            r.left + n as i32,
+                            (r.top + r.bottom) / 2 - half,
+                            2,
+                            half * 2,
+                        ),
+                        MINT,
+                        0,
+                    );
+                }
             } else {
                 c.icon(r, "\u{e8d6}", MINT, 20);
             }
-            c.text(
-                rect(m + 78, y + 6, 94 + d, 21),
-                if clip.video {
-                    if clip.inset { "En esquina" } else { "Vídeo" }
-                } else {
-                    "Audio"
-                },
-                if active { GOLD } else { INK },
-                -13,
-            );
-            c.text(
-                rect(m + 78, y + 26, 99 + d, 22),
-                &clock(clip.end - clip.start),
-                DIM,
-                13,
-            );
+            let name = if clip.video {
+                clip.name()
+            } else {
+                format!("Audio · {}", clip.name())
+            };
+            let label = if self.layout.list {
+                rect(x + 78, y + 6, w - 84, 21)
+            } else {
+                rect(x + 6, y + h - 24, w - 12, 21)
+            };
+            c.text(label, &name, if active { GOLD } else { INK }, -12);
+            let duration = clock(clip.end - clip.start);
+            if self.layout.list {
+                c.text(rect(x + 78, y + 27, w - 84, 21), &duration, DIM, 13);
+            } else {
+                let badge = rect(r.right - 44, r.bottom - 18, 43, 17);
+                c.block(badge, BG, 4);
+                c.center(badge, &duration[..duration.len() - 3], INK, -11);
+            }
         }
         c.icon(rect(239 + d, 68, 23, 33), "\u{e7f4}", DIM, 15);
         c.text(rect(269 + d, 68, 110, 33), "Visor", INK, -15);
@@ -314,23 +371,27 @@ impl Editor {
         if let Some(clip) = self.clips.get(self.selected) {
             if self.animation && clip.video {
                 let k = clip.key(self.notes.time(self.notes.frame(self.player.pos)));
-                for (j, (name, v)) in [
-                    ("Escala", k.zoom),
-                    ("Pos. X", k.x),
-                    ("Pos. Y", k.y),
-                    ("Opacidad", k.alpha),
-                ]
-                .iter()
-                .enumerate()
-                {
-                    c.block(rect(x + 63 + d, 154 + j as i32 * 33, 54, 27), BG, 6);
-                    c.text(rect(x, 154 + j as i32 * 33, 62, 27), name, DIM, 13);
-                    c.center(
-                        rect(x + 63 + d, 154 + j as i32 * 33, 56, 27),
-                        &format!("{v} %"),
-                        GOLD,
-                        -14,
-                    );
+                if self.graph_open {
+                    self.draw_curve(c, clip);
+                } else {
+                    for (j, (name, v)) in [
+                        ("Escala", k.zoom),
+                        ("Pos. X", k.x),
+                        ("Pos. Y", k.y),
+                        ("Opacidad", k.alpha),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
+                        c.block(rect(x + 63 + d, 154 + j as i32 * 33, 54, 27), BG, 6);
+                        c.text(rect(x, 154 + j as i32 * 33, 62, 27), name, DIM, 13);
+                        c.center(
+                            rect(x + 63 + d, 154 + j as i32 * 33, 56, 27),
+                            &format!("{v} %"),
+                            GOLD,
+                            -14,
+                        );
+                    }
                 }
             } else {
                 c.text(rect(x, 111, 180 + d, 27), &clip.name(), DIM, 14);
@@ -397,6 +458,7 @@ impl Editor {
             let active = (id == 39 && self.animation)
                 || (id == 38 && self.stride() == 1)
                 || (id == 10 && self.snap)
+                || (id == 54 && self.graph_open)
                 || self.clips.get(self.selected).is_some_and(|t| match id {
                     22 => t.denoise,
                     23 => t.voice,
@@ -436,7 +498,7 @@ impl Editor {
             };
             let flat = matches!(
                 id,
-                1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 25 | 30..=38
+                1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 17 | 25 | 30..=38
             );
             if !flat || self.hover == Some(id) || active {
                 if id == 0 && self.hover != Some(0) {
@@ -717,6 +779,7 @@ impl Editor {
             Some(36) => "Añadir o quitar una marca    ·    M    ·    [ y ] para navegar",
             Some(37) => "Subtítulos, frases y cortes desde SRT",
             Some(38) => "Mostrar un fotograma por miniatura    ·    Mayús + arrastrar para mover",
+            Some(54) => "Arrastra cada punto en vertical para ajustar la aceleración de las claves",
             Some(52) => "Alternar entre 30 y 60 fps para el montaje y el MP4",
             Some(53) => "Interpolación entre claves · Lineal, acelerar, frenar o suavizar",
             Some(39) => "Editar fotogramas clave de posición, escala y opacidad",
@@ -725,6 +788,14 @@ impl Editor {
             Some(10) => "Ajustar los bordes de las capas al cursor y a otras capas",
             Some(11 | 12) => "Zoom del montaje    ·    Ctrl + rueda del ratón",
             Some(13) => "Mostrar el montaje completo",
+            Some(17) => {
+                if self.layout.list {
+                    "Mostrar miniaturas"
+                } else {
+                    "Mostrar como lista"
+                }
+            }
+            Some(16) => "Abrir la biblioteca de tomas de Pulso",
             Some(14) => "Abrir un proyecto reciente o vaciar la lista local",
             Some(20) => "Bajar el volumen un 5 %",
             Some(21) => "Subir el volumen un 5 %",
@@ -746,5 +817,8 @@ impl Editor {
             if self.dirty { GOLD } else { DIM },
             13,
         );
+        if let Some(lib) = &self.library {
+            lib.draw(c, w, h);
+        }
     }
 }

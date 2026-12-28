@@ -6,6 +6,8 @@ pub(super) struct Layout {
     pub split: i32,
     pub side: i32,
     pub swapped: bool,
+    #[serde(default)]
+    pub list: bool,
 }
 impl Layout {
     fn file() -> Option<PathBuf> {

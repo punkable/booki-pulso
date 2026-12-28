@@ -159,6 +159,11 @@ impl Editor {
         let i = self.selected;
         let pos = self.notes.time(self.notes.frame(self.player.pos));
         match id {
+            54 => {
+                self.graph_open = !self.graph_open;
+                self.status = "Arrastra los puntos de la curva para controlar el movimiento.";
+                return;
+            }
             52 => {
                 self.checkpoint();
                 self.notes.sixty = !self.notes.sixty;

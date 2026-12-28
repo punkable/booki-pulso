@@ -24,8 +24,10 @@ use windows_sys::Win32::{
     },
 };
 const LEFT: i32 = 142;
+mod curves;
 mod film;
 mod layout;
+mod library;
 mod output;
 mod player;
 mod stage;
@@ -136,10 +138,13 @@ struct Editor {
     span: u64,
     zoom: u64,
     snap: bool,
+    library: Option<library::Library>,
     layout: layout::Layout,
     resizing: u8,
     scrub: Option<u64>,
     input: Option<(HWND, Option<usize>)>,
+    graph_open: bool,
+    curve_drag: Option<(booki_estudio::timeline::Curve, bool)>,
     animation: bool,
     film: film::Film,
     fade: Fade,
@@ -154,7 +159,8 @@ struct Editor {
 thread_local! {static APP:RefCell<Option<Editor>>=const{RefCell::new(None)};}
 impl Editor {
     fn autosave(&mut self) -> bool {
-        if self.transform.is_some()
+        if self.curve_drag.is_some()
+            || self.transform.is_some()
             || self.drag.is_some()
             || self.auto == 0
             || !self.pending_save
@@ -246,11 +252,17 @@ impl Editor {
             Ok(Ok(Done::Clip(clip))) => {
                 self.checkpoint();
                 self.selected = self.clips.len();
+                let append = clip.track.is_some();
+                let pos = clip.at;
                 self.clips.push(clip);
                 self.scroll = self
                     .clips
                     .len()
                     .saturating_sub(((self.height - self.top() - 30) / ROW).max(1) as usize);
+                if append {
+                    self.scroll = 0;
+                    self.player.pos = pos;
+                }
                 self.fit();
                 self.seek(hwnd, self.player.pos, false);
                 self.status =
@@ -313,7 +325,8 @@ impl Editor {
         }
     }
     fn action(&mut self, hwnd: HWND, id: usize) {
-        if self.transform.is_some()
+        if self.curve_drag.is_some()
+            || self.transform.is_some()
             || self.job.is_some()
             || self.drag.is_some()
             || self.scrub.is_some()
@@ -325,6 +338,12 @@ impl Editor {
             return;
         }
         match id {
+            17 => {
+                self.layout.list = !self.layout.list;
+                self.media_scroll = 0;
+                self.save_layout();
+                return;
+            }
             10 => {
                 self.snap = !self.snap;
                 self.status = if self.snap {
@@ -355,6 +374,9 @@ impl Editor {
                     .frame(self.player.pos)
                     .saturating_add_signed(if id == 8 { -1 } else { 1 });
                 self.seek(hwnd, self.notes.time(index), false);
+            }
+            16 => {
+                self.library = Some(library::Library::start(hwnd, self.exe.clone(), 0));
             }
             14 => {
                 let paths = storage::projects();
@@ -537,7 +559,8 @@ impl Editor {
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
-        if self.transform.is_some()
+        if self.curve_drag.is_some()
+            || self.transform.is_some()
             || self.job.is_some()
             || self.drag.is_some()
             || self.scrub.is_some()
@@ -572,7 +595,7 @@ impl Editor {
                 self.action(hwnd, id);
                 return;
             }
-            if self.grab(hwnd, x, y) {
+            if self.grab_curve(hwnd, x, y) || self.grab(hwnd, x, y) {
                 return;
             }
             if (62..top - 83).contains(&y)
@@ -883,9 +906,51 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             return true;
         }
         WM_SIZE => ui.schedule(hwnd),
+        WM_TIMER if w == 8 => {
+            if let Some(lib) = &mut ui.library {
+                lib.poll(hwnd);
+            }
+        }
+        WM_MOUSEMOVE if ui.library.is_some() => {
+            if let Some(lib) = &mut ui.library {
+                let next = lib.hit(ui.width, ui.height, x, y);
+                if next.is_some() {
+                    unsafe {
+                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                    }
+                }
+                if next == lib.hot {
+                    return true;
+                }
+                lib.hot = next;
+            }
+        }
+        WM_LBUTTONDOWN if ui.library.is_some() => ui.browse(hwnd, x, y),
+        WM_KEYDOWN | WM_MOUSEWHEEL | WM_RBUTTONUP if ui.library.is_some() => {
+            if msg == WM_KEYDOWN && w == 27 {
+                ui.close_library(hwnd);
+            }
+        }
+
         WM_LBUTTONDOWN | WM_RBUTTONUP if ui.input.is_some() => ui.finish_text(hwnd, true),
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
-        WM_MOUSEMOVE if ui.transform.is_some() => ui.transform_move(x, y),
+        WM_MOUSEMOVE if ui.curve_drag.is_some() => ui.move_curve(y),
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.curve_drag.is_some() => {
+            ui.end_curve(hwnd, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN if ui.curve_drag.is_some() => {
+            if w == 27 {
+                ui.end_curve(hwnd, false);
+            }
+        }
+        WM_MOUSEMOVE if ui.transform.is_some() => {
+            ui.transform_move(x, y);
+            ui.drag_preview(hwnd);
+        }
+        WM_TIMER if w == 7 => {
+            ui.drag_preview(hwnd);
+            return true;
+        }
         WM_LBUTTONUP | WM_CAPTURECHANGED if ui.transform.is_some() => {
             ui.release_transform(hwnd, msg == WM_LBUTTONUP)
         }
@@ -1031,13 +1096,14 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 ui.player.current.is_some(),
             );
             ui.tick(hwnd);
-            if before
-                == (
-                    ui.player.pos,
-                    ui.player.playing,
-                    ui.status,
-                    ui.player.current.is_some(),
-                )
+            if ui.transform.is_none()
+                && before
+                    == (
+                        ui.player.pos,
+                        ui.player.playing,
+                        ui.status,
+                        ui.player.current.is_some(),
+                    )
             {
                 return true;
             }
@@ -1089,10 +1155,13 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         span: 10000,
         zoom: 1,
         snap: true,
+        library: None,
         layout: layout::Layout::load(),
         resizing: 0,
         scrub: None,
         input: None,
+        graph_open: false,
+        curve_drag: None,
         animation: false,
         film: Default::default(),
         notes: Default::default(),
@@ -1149,9 +1218,14 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         APP.with(|state| {
             let mut state = state.borrow_mut();
             let ui = state.as_mut().unwrap();
+            let takes = std::env::var("PULSO_SHOW_TAKES").as_deref() == Ok("1");
+            if takes {
+                ui.action(hwnd, 16);
+            }
             if ui.auto > 0 {
                 SetTimer(hwnd, 3, ui.auto * 1000, None);
-                if let Some(path) = storage::recent()
+                if !takes
+                    && let Some(path) = storage::recent()
                     && MessageBoxW(
                         hwnd,
                         wide("¿Abrir el último autoguardado local?").as_ptr(),
@@ -1309,6 +1383,9 @@ mod pictures {
         strips(&mut ui);
         screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
         ui.clips = original;
+        ui.library = Some(library::Library::fixture(&ui.clips));
+        screenshot("library.png", ui.width, ui.height, |dc| ui.draw(dc));
+        ui.close_library(hwnd);
         ui.down(hwnd, ui.width - 180, 183, false);
         assert_eq!(ui.clips[1].gain, 75);
         ui.down(hwnd, ui.width - 38, 183, false);
@@ -1378,6 +1455,12 @@ mod pictures {
         ui.status = "Flechas para avanzar o retroceder un fotograma";
         strips(&mut ui);
         screenshot("detalle.png", ui.width, ui.height, |dc| ui.draw(dc));
+        ui.tools(hwnd, 54);
+        let (_, panel, _) = ui.columns();
+        assert!(ui.grab_curve(hwnd, panel + 50, 235));
+        ui.end_curve(hwnd, true);
+        screenshot("curves.png", ui.width, ui.height, |dc| ui.draw(dc));
+        ui.tools(hwnd, 54);
         let r = ui.screen();
         let x = (r.left + r.right) / 2;
         let y = (r.top + r.bottom) / 2;

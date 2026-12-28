@@ -184,8 +184,14 @@ fn prune(dir: &Path, limit: usize) {
 
 /// Count only media from Pulso sessions, never descend through junctions.
 fn recordings(dir: &Path) -> u64 {
-    fn scan(dir: &Path, level: u8, budget: &mut usize) -> u64 {
-        let mut total = 0;
+    takes(dir)
+        .iter()
+        .filter_map(|p| p.metadata().ok())
+        .map(|m| m.len())
+        .sum()
+}
+pub fn takes(dir: &Path) -> Vec<PathBuf> {
+    fn scan(dir: &Path, level: u8, budget: &mut usize, all: &mut Vec<(SystemTime, PathBuf)>) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             if *budget == 0 {
                 break;
@@ -204,22 +210,27 @@ fn recordings(dir: &Path) -> u64 {
             let name = e.file_name();
             let s = name.to_string_lossy();
             if level == 2 && meta.is_file() && s.ends_with(".mp4") && s.contains(" · Toma ") {
-                total += meta.len();
+                all.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), e.path()));
             } else if level < 2 && meta.is_dir() {
-                if s.starts_with("Pantalla ") || s.starts_with("Ventana ") {
-                    total += scan(&e.path(), 2, budget);
+                if s.starts_with("Pantalla ")
+                    || s.starts_with("Ventana ")
+                    || s.starts_with("Ensayo ")
+                {
+                    scan(&e.path(), 2, budget, all);
                 } else if level == 0
                     && s.len() == 7
                     && s.as_bytes()[4] == b'-'
                     && s.bytes().filter(u8::is_ascii_digit).count() == 6
                 {
-                    total += scan(&e.path(), 1, budget);
+                    scan(&e.path(), 1, budget, all);
                 }
             }
         }
-        total
     }
-    scan(dir, 0, &mut 20000)
+    let mut all = Vec::new();
+    scan(dir, 0, &mut 20000, &mut all);
+    all.sort_unstable_by(|a, b| b.cmp(a));
+    all.into_iter().map(|(_, p)| p).collect()
 }
 #[test]
 fn storage_only_counts_takes_and_prunes_waveforms() {
