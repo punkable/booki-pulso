@@ -81,23 +81,23 @@ El dock inicia el proceso solo al pedir una acción. Pulso enumera dispositivos 
 
 Durante la grabación los comandos son PAUSE, RESUME, CUT y STOP. El vídeo queda preparado para otra toma al recibir READY. La política de pérdida de cada fuente permite esperar en silencio, buscar el dispositivo predeterminado o finalizar la toma. La captura usa temporalmente PCM estéreo de 48 kHz, unos 691 MB por hora y fuente además del vídeo. Reservar espacio también para la copia final.
 
-Estudio admite una superposición y una pista de fondo al exportar un clip. Al unir dos vídeos permite fundido a negro, disolución o desplazamiento con mezcla progresiva del audio a 30 fps de vídeo. Las dos operaciones se hacen por separado en esta versión. Los avisos de interfaz se generan localmente y no se mezclan en el vídeo.
+El exportador de línea de comandos admite una superposición y una pista de fondo al exportar un clip. Al unir dos vídeos permite fundido a negro, disolución o desplazamiento con mezcla progresiva del audio a 30 fps de vídeo. Las dos operaciones se hacen por separado en esta versión. Los avisos de interfaz se generan localmente y no se mezclan en el vídeo.
 
 
 ## Trabajar en la línea de tiempo
 
-Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 24 fps, con audio estéreo. Al pausar y desplazarte se calcula un solo fotograma. El botón de fps del visor alterna entre 30 y 60 para la edición y el MP4. Cambiar a 60 con una fuente de 30 no crea detalle de movimiento adicional.
+Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara por bloques en memoria con audio estéreo. Al pausar y desplazarte se calcula un solo fotograma. El botón de fps del visor alterna entre 30 y 60 para la edición y el MP4. Cambiar a 60 con una fuente de 30 no crea detalle de movimiento adicional.
 
 Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
 
 En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
 
-Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Esto afecta a la codificación, no a toda la composición.
+Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Al elegir CPU también se desactiva la decodificación acelerada de vídeo. Direct2D mantiene su propia selección de dispositivo para la interfaz.
 
 
 ## Controles del montaje
 
-El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades de audio o vídeo. Desliza el separador bajo el visor para cambiar su tamaño. Usa Ctrl y la rueda para ampliar alrededor del cursor de reproducción. El imán acerca los bordes al cursor y a las otras capas. La reproducción reduce la vista previa a 12 fps si preparar dos segundos tarda más de 1,6 segundos.
+El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades de audio o vídeo. Desliza el separador bajo el visor para cambiar su tamaño. Usa Ctrl y la rueda para ampliar alrededor del cursor de reproducción. El imán acerca los bordes al cursor y a las otras capas. Con **Visor** en Auto, si la preparación se retrasa dos bloques seguidos, el visor baja de 60 a 30 fps y, si es necesario, a 24 fps.
 
 **Recientes** conserva hasta diez rutas en el archivo local `recent.json` de Estudio. Puedes olvidar la lista sin eliminar el material. **Espacio** calcula las tomas reconocidas en la carpeta actual y limita la caché a 2 048 formas de onda de 2 KiB. Las miniaturas del editor se quedan en memoria.
 
@@ -128,7 +128,7 @@ Arrastra los separadores o intercambia los paneles laterales en la barra superio
 
 Estudio se abre maximizado. F11 ocupa el monitor actual y vuelve a la ventana anterior. F amplía solo el visor. El espacio de trabajo ajusta los paneles y el tamaño de la interfaz al monitor. En la barra superior de los espacios amplios, pulsa **Visor** para alternar entre Auto, 60, 30 y 24 fps. Es una preferencia local. Auto empieza a la cadencia del proyecto y reduce la carga tras dos bloques de decodificación lenta. El contador de imágenes distintas presentadas se mide en la ventana y puede ser inferior al objetivo.
 
-Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. A 60 fps se prepara un bloque de un segundo y se adelanta el siguiente. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
+Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. A 30 y 60 fps se prepara un bloque de un segundo a 480 × 270 y se adelanta el siguiente. Los proyectos verticales intercambian el ancho y el alto. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
 
 ### Tomas y acabado
 

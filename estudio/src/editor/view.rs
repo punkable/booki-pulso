@@ -424,9 +424,9 @@ impl Editor {
             let text = if self.player.playing && self.player.measured > 0 {
                 format!("{} fps visibles", self.player.measured)
             } else if self.software {
-                "Direct2D · CPU".into()
+                "Direct2D · WARP".into()
             } else {
-                "Direct2D · GPU".into()
+                "Direct2D · D3D11".into()
             };
             c.center(rect(w - 748, 10, 152, 34), &text, DIM, 13);
         }
@@ -596,9 +596,11 @@ impl Editor {
             DIM,
             14,
         );
-        self.subtitle(c, screen);
         if !self.text_panel && !self.detail_only() {
             self.outline(c);
+        }
+        self.subtitle(c, screen);
+        if !self.text_panel && !self.detail_only() {
             let section = match self.clips.get(self.selected) {
                 Some(t) if t.video => "Vídeo",
                 Some(_) => "Audio",

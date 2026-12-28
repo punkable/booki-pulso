@@ -269,10 +269,12 @@ pub(super) fn run(mut ui: Editor) {
         press(19);
         press(201);
         press(67);
+        press(73);
         press(75);
         press(27);
         pump_until(|ui| ui.player.ready());
         assert!(check(|ui| ui.notes.burn
+            && ui.notes.grade.lift == 4
             && ui.notes.grade.grain == 6
             && ui.notes.grade.face
                 == booki_estudio::cinema::Type::Editorial));
@@ -308,6 +310,7 @@ pub(super) fn run(mut ui: Editor) {
         pump_until(|ui| {
             ui.player.playing
                 && ui.player.current.as_ref().is_some_and(|v| v.rate == 60)
+                && ui.player.measured > 0
                 && ui.player.pos > 3900
         });
         snap("qhd-play.png");

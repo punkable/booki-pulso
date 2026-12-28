@@ -20,8 +20,12 @@ impl Take {
         Self { title, key, path }
     }
 }
+struct Page {
+    work: Vec<(usize, PathBuf)>,
+    result: mpsc::Sender<Event>,
+}
 pub(super) struct Library {
-    exe: PathBuf,
+    pages: mpsc::Sender<Page>,
     items: Vec<Take>,
     filtered: Vec<usize>,
     pub selection: usize,
@@ -43,19 +47,33 @@ fn area(w: i32, h: i32) -> RECT {
 impl Library {
     pub fn start(hwnd: HWND, exe: PathBuf, root: Option<PathBuf>) -> Self {
         let (tx, rx) = mpsc::channel();
+        let (pages, requests) = mpsc::channel::<Page>();
         std::thread::spawn(move || {
             let Some(dir) = root.filter(|p| p.is_absolute()) else {
                 return;
             };
-            let _ = tx.send(Event::Paths(
-                storage::takes(&dir).into_iter().map(Take::new).collect(),
-            ));
+            let takes = storage::takes(&dir).into_iter().map(Take::new).collect();
+            if tx.send(Event::Paths(takes)).is_err() {
+                return;
+            }
+            drop(tx);
+            // One worker per open library. Typing while FFmpeg is busy
+            // supersedes queued pages without starting more processes.
+            while let Ok(page) = requests.recv() {
+                let latest = requests.try_iter().last().unwrap_or(page);
+                for (i, path) in latest.work {
+                    let cover = Cover::open(&exe, &path).ok();
+                    if latest.result.send(Event::Image(i, cover)).is_err() {
+                        break;
+                    }
+                }
+            }
         });
         unsafe {
             SetTimer(hwnd, 8, 60, None);
         }
         Self {
-            exe,
+            pages,
             items: vec![],
             filtered: vec![],
             selection: 0,
@@ -97,15 +115,7 @@ impl Library {
         }
         let (tx, rx) = mpsc::channel();
         self.pending = Some(rx);
-        let exe = self.exe.clone();
-        std::thread::spawn(move || {
-            for (i, path) in work {
-                let cover = Cover::open(&exe, &path).ok();
-                if tx.send(Event::Image(i, cover)).is_err() {
-                    break;
-                }
-            }
-        });
+        let _ = self.pages.send(Page { work, result: tx });
         unsafe {
             SetTimer(hwnd, 8, 70, None);
         }

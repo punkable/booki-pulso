@@ -56,9 +56,7 @@ impl Player {
         }
     }
     pub fn frame_index(&self) -> Option<(u64, u64)> {
-        self.current
-            .as_ref()
-            .map(|v| (v.at, self.pos.saturating_sub(v.at) * v.rate / 1000))
+        self.current.as_ref().map(|v| (v.at, v.sample(self.pos)))
     }
     pub fn presented(&mut self) {
         if !self.playing || self.started.is_none() {
@@ -236,8 +234,13 @@ impl Editor {
         let mut anchor = Instant::now();
         if let (Some(start), Some(chunk)) = (p.started, &p.current) {
             p.pos = (chunk.at + start.elapsed().as_millis() as u64).min(chunk.end);
+            // Wakeups can be slightly early at block boundaries. Retain
+            // the original audio clock instead of adding the jitter to it.
             if p.pos < chunk.end {
-                return;
+                if p.next.is_none() || chunk.end - p.pos > 3 {
+                    return;
+                }
+                p.pos = chunk.end;
             }
             if p.pos >= len {
                 p.pause(hwnd);

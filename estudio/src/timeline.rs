@@ -741,10 +741,16 @@ pub struct Preview {
     pub pcm: Vec<u8>,
 }
 impl Preview {
+    // Match the timeline's nearest-frame rule. A tick at 16 ms is the
+    // second 60 Hz sample, not a repeat of the first followed by a skip.
+    pub fn sample(&self, time: u64) -> u64 {
+        let count = self.pixels.len() as u64 / (u64::from(self.w) * u64::from(self.h) * 4);
+        let ms = time.saturating_sub(self.at).min(self.end - self.at);
+        ((ms * self.rate + 500) / 1000).min(count.saturating_sub(1))
+    }
     pub fn frame(&self, time: u64) -> &[u8] {
         let n = (self.w * self.h * 4) as usize;
-        let i = (time.saturating_sub(self.at) * self.rate / 1000) as usize;
-        let start = i.min(self.pixels.len() / n - 1) * n;
+        let start = self.sample(time) as usize * n;
         &self.pixels[start..start + n]
     }
 }
@@ -860,6 +866,27 @@ pub fn project_preview(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn playback_presents_each_sample_once_at_the_target_cadence() {
+        for rate in [12, 24, 30, 60] {
+            let preview = Preview {
+                rate,
+                at: 3050,
+                end: 4050,
+                w: 1,
+                h: 1,
+                pixels: (0..rate as u8).flat_map(|v| [v; 4]).collect(),
+                pcm: vec![],
+            };
+            for i in 0..rate {
+                let ms = preview.at + 1000 * i / rate;
+                for jitter in -2..=2 {
+                    assert_eq!(preview.frame(ms.saturating_add_signed(jitter))[0], i as u8);
+                }
+            }
+            assert_eq!(preview.sample(preview.end), rate - 1);
+        }
+    }
     #[test]
     fn edits_preserve_other_edge_and_detached_tracks() {
         let mut v = Clip {

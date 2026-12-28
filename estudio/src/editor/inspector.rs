@@ -164,10 +164,12 @@ impl Editor {
                             row - 4,
                         ),
                     ));
-                    out.push((
-                        82 + k as usize,
-                        rect(x + k * (w + 4) / 4, y + 101, (w - 12) / 4, 27),
-                    ));
+                    if clip.entry != Entry::Cut {
+                        out.push((
+                            82 + k as usize,
+                            rect(x + k * (w + 4) / 4, y + 101, (w - 12) / 4, 27),
+                        ));
+                    }
                 }
                 out.push((86, rect(x, y + 136, w, 31)));
             }
@@ -239,7 +241,14 @@ impl Editor {
                 let y = if self.detail_only() { 119 } else { 334 };
                 c.block(rect(x, y - 5, w, 1), LINE, 0);
                 c.text(rect(x, y, w, 26), "Entrada de vídeo", INK, -14);
-                if w >= 250 {
+                if clip.entry == Entry::Cut {
+                    c.text(
+                        rect(x, y + 101, w, 27),
+                        "Corte directo sin transición",
+                        DIM,
+                        12,
+                    );
+                } else if w >= 250 {
                     c.text(
                         rect(x + w - 96, y, 96, 26),
                         &format!("{} ms", clip.entry_ms.min(clip.end - clip.start)),
