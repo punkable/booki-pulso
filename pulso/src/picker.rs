@@ -42,6 +42,7 @@ struct Picker {
     wgc: bool,
     available: bool,
     thumb: isize,
+    fade: Fade,
     hover: Option<usize>,
     quality: String,
     sound: String,
@@ -157,7 +158,7 @@ fn paint(dc: HDC, p: &Picker) {
             if on {
                 0x26303d
             } else if p.hover == Some(n) {
-                CARD
+                p.fade.tint(PANEL, LINE)
             } else {
                 0x262321
             },
@@ -250,7 +251,7 @@ fn paint(dc: HDC, p: &Picker) {
         if !active {
             CARD
         } else if p.hover == Some(7) {
-            0xa4d7ff
+            p.fade.tint(GOLD, 0xa4d7ff)
         } else {
             GOLD
         },
@@ -267,10 +268,16 @@ fn paint(dc: HDC, p: &Picker) {
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
         match msg {
+            WM_TIMER if w == 6 => {
+                APP.with(|p| p.borrow_mut().fade.tick(hwnd));
+                InvalidateRect(hwnd, null(), 0);
+            }
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 let dc = BeginPaint(hwnd, &mut ps);
-                APP.with(|p| paint(dc, &p.borrow()));
+                buffered(dc, 824, 500, |memory| {
+                    APP.with(|p| paint(memory, &p.borrow()))
+                });
                 EndPaint(hwnd, &ps);
             }
             WM_CLOSE => {
@@ -301,6 +308,9 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                     let mut p = state.borrow_mut();
                     if p.hover != hover {
                         p.hover = hover;
+                        if hover.is_some() {
+                            p.fade.start(hwnd);
+                        }
                         InvalidateRect(hwnd, null(), 0);
                     }
                 });

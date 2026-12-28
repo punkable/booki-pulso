@@ -1,4 +1,5 @@
 //! Shared Win32 drawing primitives. Fonts are allocated once per UI thread.
+mod polish;
 use std::{
     cell::RefCell,
     ptr::{null, null_mut},
@@ -109,17 +110,9 @@ impl Canvas {
         self.block(r, edge, radius);
         let w = r.right - r.left;
         let h = r.bottom - r.top;
-        self.block(rect(r.left + 1, r.top + 1, w - 2, h - 2), base, radius - 1);
-        if h > 60 {
-            for i in 0..12 {
-                let shade = base + 0x010101 * (12 - i) as u32;
-                let pad = (radius - 2 - i * 3).max(1);
-                self.block(
-                    rect(r.left + pad, r.top + 2 + i * 3, w - 2 * pad, 3),
-                    shade,
-                    0,
-                );
-            }
+        let inner = rect(r.left + 1, r.top + 1, w - 2, h - 2);
+        if !polish::fill(self.0, inner, base, radius - 1, true) {
+            self.block(inner, base, radius - 1);
         }
     }
     pub fn switch(self, x: i32, y: i32, on: bool) {
@@ -136,6 +129,9 @@ impl Canvas {
             let brush = GetStockObject(DC_BRUSH);
             if radius == 0 {
                 FillRect(self.0, &r, brush);
+                return;
+            }
+            if polish::fill(self.0, r, c, radius, false) {
                 return;
             }
             let pen = SelectObject(self.0, GetStockObject(NULL_PEN));
@@ -231,5 +227,95 @@ impl Canvas {
                 SRCCOPY,
             );
         }
+    }
+}
+
+/// Reuse the back buffer across playback frames. Each worker owns one UI thread.
+struct Buffer {
+    dc: HDC,
+    old: HGDIOBJ,
+    bitmap: HBITMAP,
+    size: (i32, i32),
+}
+impl Drop for Buffer {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            DeleteObject(self.bitmap);
+            DeleteDC(self.dc);
+        }
+    }
+}
+pub fn buffered(window: HDC, w: i32, h: i32, draw: impl FnOnce(HDC)) {
+    thread_local! {static CACHE:RefCell<Option<Buffer>>= const {RefCell::new(None)};}
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    CACHE.with(|cache| {
+        let mut slot = cache.borrow_mut();
+        unsafe {
+            if slot.as_ref().is_none_or(|b| b.size != (w, h)) {
+                let dc = CreateCompatibleDC(window);
+                let bitmap = CreateCompatibleBitmap(window, w, h);
+                if dc.is_null() || bitmap.is_null() {
+                    if !dc.is_null() {
+                        DeleteDC(dc);
+                    }
+                    if !bitmap.is_null() {
+                        DeleteObject(bitmap);
+                    }
+                    SetBkMode(window, TRANSPARENT as i32);
+                    draw(window);
+                    return;
+                }
+                let old = SelectObject(dc, bitmap);
+                SetBkMode(dc, TRANSPARENT as i32);
+                *slot = Some(Buffer {
+                    dc,
+                    old,
+                    bitmap,
+                    size: (w, h),
+                });
+            }
+            let dc = slot.as_ref().unwrap().dc;
+            draw(dc);
+            BitBlt(window, 0, 0, w, h, dc, 0, 0, SRCCOPY);
+        }
+    })
+}
+
+/// A short, interruptible hover transition. Never keep an idle paint timer.
+#[derive(Default)]
+pub struct Fade(Option<std::time::Instant>);
+impl Fade {
+    pub fn start(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
+        let mut enabled = 0i32;
+        unsafe {
+            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
+            if enabled != 0 && SetTimer(hwnd, 6, 16, None) != 0 {
+                self.0 = Some(std::time::Instant::now());
+            }
+        }
+    }
+    pub fn tick(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
+        if self.0.is_none_or(|t| t.elapsed().as_millis() >= 120) {
+            self.0 = None;
+            unsafe {
+                KillTimer(hwnd, 6);
+            }
+        }
+    }
+    pub fn tint(&self, base: u32, target: u32) -> u32 {
+        let Some(start) = self.0 else {
+            return target;
+        };
+        let t = 1. - (1. - (start.elapsed().as_secs_f32() / 0.12).min(1.)).powi(3);
+        let mut c = 0;
+        for shift in [0, 8, 16] {
+            let a = ((base >> shift) & 255) as f32;
+            let b = ((target >> shift) & 255) as f32;
+            c |= ((a + (b - a) * t).round() as u32) << shift;
+        }
+        c
     }
 }

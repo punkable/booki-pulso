@@ -105,6 +105,7 @@ struct Drag {
     clip: Clip,
     x: i32,
     y: i32,
+    slider: bool,
     px_ms: f64,
     handle: Handle,
 }
@@ -141,6 +142,7 @@ struct Editor {
     input: Option<(HWND, Option<usize>)>,
     animation: bool,
     film: film::Film,
+    fade: Fade,
     hover: Option<usize>,
     width: i32,
     height: i32,
@@ -544,6 +546,28 @@ impl Editor {
         }
         let top = self.top();
         if !right {
+            let (_, panel, delta) = self.columns();
+            if inside(rect(panel, 201, 180 + delta, 11), x, y)
+                && let Some(clip) = self.clips.get(self.selected)
+                && clip.audio
+                && !(clip.video && self.animation)
+            {
+                self.player.pause(hwnd);
+                self.drag = Some(Drag {
+                    index: self.selected,
+                    clip: clip.clone(),
+                    x: panel,
+                    y,
+                    handle: Handle::Volume,
+                    slider: true,
+                    px_ms: 1.,
+                });
+                self.moved(x, y);
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                return;
+            }
             if let Some(id) = self.hit(x, y) {
                 self.action(hwnd, id);
                 return;
@@ -630,6 +654,7 @@ impl Editor {
             handle,
             x,
             y,
+            slider: false,
             px_ms: self.scale(),
         });
         unsafe {
@@ -638,7 +663,9 @@ impl Editor {
     }
     fn moved(&mut self, x: i32, y: i32) {
         if let Some(d) = &self.drag {
-            let delta = if matches!(d.handle, Handle::Volume) {
+            let delta = if d.slider {
+                i64::from((x - d.x) * 200 / (180 + self.side())) - i64::from(d.clip.gain)
+            } else if matches!(d.handle, Handle::Volume) {
                 i64::from(d.y - y) * 3
             } else {
                 let raw = (f64::from(x - d.x) / d.px_ms).round() as i64;
@@ -813,15 +840,7 @@ impl Editor {
             self.width = r.right;
             self.height = r.bottom;
             self.zoom = self.zoom.min(self.max_zoom());
-            let dc = CreateCompatibleDC(window);
-            let bitmap = CreateCompatibleBitmap(window, r.right, r.bottom);
-            let old = SelectObject(dc, bitmap);
-            SetBkMode(dc, TRANSPARENT as i32);
-            self.draw(dc);
-            BitBlt(window, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, old);
-            DeleteObject(bitmap);
-            DeleteDC(dc);
+            buffered(window, r.right, r.bottom, |dc| self.draw(dc));
             EndPaint(hwnd, &ps);
         }
     }
@@ -886,6 +905,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 SetTimer(hwnd, 5, 70, None);
             }
         }
+        WM_TIMER if w == 6 => ui.fade.tick(hwnd),
         WM_TIMER if w == 5 => {
             unsafe {
                 KillTimer(hwnd, 5);
@@ -925,10 +945,18 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                     SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
                 }
             }
+            if next.is_some() {
+                unsafe {
+                    SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                }
+            }
             if ui.hover == next {
                 return true;
             }
             ui.hover = next;
+            if next.is_some() {
+                ui.fade.start(hwnd);
+            }
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED if ui.resizing != 0 => {
             ui.resizing = 0;
@@ -1068,6 +1096,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         animation: false,
         film: Default::default(),
         notes: Default::default(),
+        fade: Default::default(),
         hover: None,
         dirty: false,
         pending_save: false,
@@ -1272,11 +1301,22 @@ mod pictures {
             assert!(!ui.film.strips.is_empty());
         };
         ui.notes.marks = vec![1500, 5200];
+        // Show and exercise two pieces of the same track in the overview.
+        let original = ui.clips.clone();
+        let (left, right) = ui.clips[0].split(4000).unwrap();
+        ui.clips[0] = left;
+        ui.clips.push(right);
         strips(&mut ui);
         screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
+        ui.clips = original;
         ui.down(hwnd, ui.width - 180, 183, false);
         assert_eq!(ui.clips[1].gain, 75);
         ui.down(hwnd, ui.width - 38, 183, false);
+        assert_eq!(ui.clips[1].gain, 80);
+        ui.down(hwnd, ui.width - 113, 206, false);
+        ui.up(hwnd);
+        assert_eq!(ui.clips[1].gain, 100);
+        ui.action(hwnd, 1);
         assert_eq!(ui.clips[1].gain, 80);
         ui.down(hwnd, 260, ui.top() - 62, false);
         assert!(!ui.snap);

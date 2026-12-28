@@ -32,7 +32,7 @@ Con el escritorio extendido, el monitor con flecha mueve los mandos sin cambiar 
 
 ## Capas en Estudio
 
-Elige formato y resolución en Estudio antes de abrir **Línea de tiempo**. Añade un vídeo por capa. El segundo aparece en una esquina. Usa el menú contextual para alternar entre la esquina y el cuadro completo o cambiar el orden de composición.
+Elige formato y resolución en Estudio antes de abrir **Línea de tiempo**. Cada vídeo importado empieza en una pista nueva. Al dividirlo, ambos fragmentos permanecen en la misma pista. Arrastra el fragmento a otra fila para cambiarlo de pista. Se admite un máximo de 48 fragmentos y se evitan los solapamientos en una misma fila. El segundo aparece en una esquina. Usa el menú contextual para alternar entre la esquina y el cuadro completo o cambiar el orden de composición.
 
 - Arrastra la cabecera del clip para moverlo o uno de sus bordes para recortarlo.
 - Arrastra la onda hacia abajo para reducir el volumen y hacia arriba para subirlo. El clic derecho permite separar el audio, reducir ruido, mejorar la voz o escuchar los primeros cuatro segundos de esa pista. La escucha sale por el dispositivo predeterminado y puede entrar en una grabación del PC.
@@ -82,7 +82,7 @@ Estudio admite una superposición y una pista de fondo al exportar un clip. Al u
 
 ## Trabajar en la línea de tiempo
 
-Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 24 fps, con audio estéreo. Al pausar y desplazarte se calcula un solo fotograma. El MP4 del montaje se codifica a 30 fps.
+Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 24 fps, con audio estéreo. Al pausar y desplazarte se calcula un solo fotograma. El botón de fps del visor alterna entre 30 y 60 para la edición y el MP4. Cambiar a 60 con una fuente de 30 no crea detalle de movimiento adicional.
 
 Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
 
@@ -101,7 +101,7 @@ También hay opciones de codificación H.265 y AV1 por hardware. Si ninguna GPU 
 
 ## Edición por fotogramas
 
-Pulsa el botón de detalle junto al zoom para ver las miniaturas del tramo visible a la cadencia del proyecto, 30 fps. Las flechas avanzan o retroceden un fotograma. Puedes arrastrar el cursor en la regla y usar Mayús para mover un clip en el nivel de detalle máximo.
+Pulsa el botón de detalle junto al zoom para ver las miniaturas del tramo visible a la cadencia del proyecto. Las flechas avanzan o retroceden un fotograma. Puedes arrastrar el cursor en la regla y usar Mayús para mover un clip en el nivel de detalle máximo.
 
 | Acción | Atajo |
 | --- | --- |
@@ -112,6 +112,19 @@ Pulsa el botón de detalle junto al zoom para ver las miniaturas del tramo visib
 | Alternar marca y recorrer marcas | M, [ y ] |
 | Añadir o editar un subtítulo local | Ctrl+T |
 
-Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y opacidad entre claves. Las marcas, los subtítulos y las claves forman parte del proyecto. El menú de subtítulos importa y guarda SRT. El MP4 se genera sin subtítulos incrustados. Al cortar una frase se ajustan los tiempos de las capas, las marcas y los subtítulos posteriores. Hay un máximo de doce fragmentos o capas y dieciséis claves por fragmento.
+Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y opacidad entre claves. Las marcas, los subtítulos y las claves forman parte del proyecto. El menú de subtítulos importa y guarda SRT. Activa **Incrustar subtítulos en el MP4** en ese menú para hacerlos permanentes en el vídeo. Al cortar una frase se ajustan los tiempos de las capas, las marcas y los subtítulos posteriores. Cada fragmento admite dieciséis claves.
 
 Arrastra los separadores o intercambia los paneles laterales en la barra superior. La distribución se recuerda en el archivo local de Estudio `workspace.json` y se puede restaurar sin modificar el proyecto.
+
+
+### Editar desde el visor
+
+Selecciona un vídeo y pulsa **Animar**. Arrastra el centro para moverlo, una esquina para cambiar la escala o el mando circular para girar el fragmento completo. El contorno responde al arrastre. Al soltar se recalcula la imagen. Esc cancela el gesto. El control de interpolación alterna entre lineal, acelerar, frenar y suavizar para todas las claves del fragmento.
+
+### Voz en el equipo
+
+La opción **Subtítulos → Transcribir este clip en el equipo** requiere una instalación de [whisper.cpp](https://github.com/ggml-org/whisper.cpp) y pesos multilingües. En el entorno de Booki, define `BOOKI_WHISPER_CLI` con la ruta absoluta de un `whisper-cli.exe` de confianza y `BOOKI_WHISPER_MODEL` con la del modelo local. Reinicia Booki después de configurarlas. El proyecto nunca elige un ejecutable. El modelo se carga únicamente al pedir una transcripción.
+
+La transcripción usa el tramo de audio original seleccionado, sin efectos. Tras confirmarla se prepara un WAV mono temporal y se importa el SRT con el desfase del clip. Al terminar se eliminan los temporales. Si el proceso se interrumpe, pueden quedar archivos en la carpeta temporal del equipo. El resultado reemplaza la lista de subtítulos del proyecto y se puede deshacer.
+
+Las fuentes Booki Text y Booki Display utilizadas por ambos complementos conservan su [licencia OFL](ui/fonts/OFL.txt).

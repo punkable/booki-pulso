@@ -278,7 +278,7 @@ impl Editor {
             c.center(
                 rect(243 + d, 103 + avail.1 / 2 - 19, w - 486 - 2 * d, 38),
                 if self.clips.is_empty() {
-                    "Añade un vídeo o abre un proyecto"
+                    "Vista previa del montaje"
                 } else {
                     "Preparando imagen…"
                 },
@@ -340,6 +340,11 @@ impl Editor {
                     let bar = 180 + d;
                     c.block(rect(x, 205, bar, 3), LINE, 2);
                     c.block(rect(x, 205, bar * clip.gain as i32 / 200, 3), MINT, 2);
+                    c.block(
+                        rect(x + bar * clip.gain as i32 / 200 - 5, 201, 11, 11),
+                        MINT,
+                        6,
+                    );
                     c.center(
                         rect(x + 35, 172, 110 + d, 30),
                         &format!("{} %", clip.gain),
@@ -416,14 +421,14 @@ impl Editor {
             } else if primary {
                 (
                     if self.hover == Some(id) {
-                        0xaad7ff
+                        self.fade.tint(GOLD, 0xaad7ff)
                     } else {
                         GOLD
                     },
                     BG,
                 )
             } else if self.hover == Some(id) {
-                (LINE, INK)
+                (self.fade.tint(PANEL, LINE), INK)
             } else if active {
                 (0x3a3930, MINT)
             } else {
@@ -434,7 +439,7 @@ impl Editor {
                 1 | 2 | 4 | 5 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 25 | 30..=38
             );
             if !flat || self.hover == Some(id) || active {
-                if id == 0 {
+                if id == 0 && self.hover != Some(0) {
                     c.surface(r, 0x2a3039, 0x3d5063, 9);
                 } else {
                     c.block(
@@ -546,9 +551,9 @@ impl Editor {
             let (base, accent) = if !clip.video {
                 (0x383123, MINT)
             } else if clip.inset {
-                (0x463547, 0xcbabff)
+                (0x513752, 0xcbabff)
             } else {
-                (0x534238, LILAC)
+                (0x58392e, LILAC)
             };
             c.block(
                 rect(a, y, n, ROW - 7),
@@ -562,6 +567,12 @@ impl Editor {
             let left = a.max(LEFT);
             let film = clip.video && self.draw_strip(c, i, y, clip);
             if film {
+                if self.stride() > 1 && end - left > 125 {
+                    let width = (end - left - 19).min(220);
+                    c.block(rect(left + 7, y + 5, width, 19), base, 4);
+                    let title = format!("{}   ·   {}", clip.name(), clock(clip.end - clip.start));
+                    c.text(rect(left + 14, y + 5, width - 10, 19), &title, INK, -12);
+                }
                 for k in &clip.keys {
                     if (clip.start..clip.end).contains(&k.ms) {
                         let xx = self.px(clip.at + k.ms - clip.start);
@@ -661,6 +672,22 @@ impl Editor {
                 } else {
                     format!("Pista {}", row + 1)
                 },
+                DIM,
+                13,
+            );
+        }
+        if self.clips.is_empty() {
+            let center = LEFT + (w - LEFT) / 2;
+            c.icon(rect(center - 20, top + 8, 40, 31), "\u{e8e5}", GOLD, 23);
+            c.center(
+                rect(center - 220, top + 40, 440, 24),
+                "Importa un vídeo para empezar",
+                INK,
+                -16,
+            );
+            c.center(
+                rect(center - 220, top + 65, 440, 23),
+                "Ctrl + I   ·   Abrir proyecto con Ctrl + O",
                 DIM,
                 13,
             );
