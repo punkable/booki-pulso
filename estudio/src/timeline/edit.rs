@@ -1,0 +1,194 @@
+use super::*;
+pub fn frame(ms: u64) -> u64 {
+    (ms * 30 + 500) / 1000
+}
+pub fn time(index: u64) -> u64 {
+    index * 1000 / 30
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Key {
+    pub ms: u64,
+    pub zoom: i32,
+    pub x: i32,
+    pub y: i32,
+    pub alpha: i32,
+}
+impl Clip {
+    pub fn split(&self, pos: u64) -> Option<(Self, Self)> {
+        if pos < self.at + MIN || pos + MIN > self.finish() {
+            return None;
+        }
+        let (mut left, mut right) = (self.clone(), self.clone());
+        left.end = self.start + pos - self.at;
+        right.start = left.end;
+        right.at = pos;
+        Some((left, right))
+    }
+    pub fn source_time(&self, pos: u64) -> u64 {
+        (self.start + pos.saturating_sub(self.at)).min(self.end - 1)
+    }
+    pub fn key(&self, pos: u64) -> Key {
+        let ms = self.source_time(pos);
+        let mut value = Key {
+            ms,
+            zoom: 100,
+            x: 0,
+            y: 0,
+            alpha: 100,
+        };
+        let i = self.keys.partition_point(|k| k.ms <= ms);
+        if self.keys.is_empty() {
+            return value;
+        }
+        let a = &self.keys[i.saturating_sub(1)];
+        let b = &self.keys[i.min(self.keys.len() - 1)];
+        let mix = |u: i32, v: i32| {
+            if a.ms == b.ms {
+                u
+            } else {
+                u + ((v - u) as f64 * (ms - a.ms) as f64 / (b.ms - a.ms) as f64).round() as i32
+            }
+        };
+        value.zoom = mix(a.zoom, b.zoom);
+        value.x = mix(a.x, b.x);
+        value.y = mix(a.y, b.y);
+        value.alpha = mix(a.alpha, b.alpha);
+        value
+    }
+    pub fn put_key(&mut self, k: Key) -> bool {
+        match self.keys.binary_search_by_key(&k.ms, |v| v.ms) {
+            Ok(i) => self.keys[i] = k,
+            Err(i) if self.keys.len() < 16 => self.keys.insert(i, k),
+            _ => return false,
+        }
+        true
+    }
+    pub(super) fn valid_keys(&self) -> bool {
+        self.keys.len() <= 16
+            && self.keys.windows(2).all(|p| p[0].ms < p[1].ms)
+            && self.keys.iter().all(|k| {
+                k.ms < self.duration
+                    && (10..=200).contains(&k.zoom)
+                    && (-100..=100).contains(&k.x)
+                    && (-100..=100).contains(&k.y)
+                    && (0..=100).contains(&k.alpha)
+            })
+    }
+    fn expr(&self, field: fn(&Key) -> i32, t: &str) -> String {
+        let mut result = field(&self.keys[0]).to_string();
+        for pair in self.keys.windows(2) {
+            let (a, b) = (&pair[0], &pair[1]);
+            let delta = field(b) - field(a);
+            if delta != 0 {
+                result.push_str(&format!(
+                    "+({delta})*clip((({t})*1000+{}-{})/{},0,1)",
+                    self.start,
+                    a.ms,
+                    b.ms - a.ms
+                ));
+            }
+        }
+        result
+    }
+    pub(super) fn transform(&self, margin: u32) -> (String, String) {
+        let (mut x, mut y) = if self.inset {
+            (format!("W-w-{margin}"), format!("H-h-{margin}"))
+        } else {
+            ("(W-w)/2".into(), "(H-h)/2".into())
+        };
+        let mut filters = String::new();
+        if !self.keys.is_empty() {
+            let t = format!("t-{}/1000", self.at);
+            x += &format!("+W*({})/100", self.expr(|k| k.x, &t));
+            y += &format!("+H*({})/100", self.expr(|k| k.y, &t));
+            filters += "setpts=PTS-STARTPTS,";
+            if self.keys.iter().any(|k| k.alpha != 100) {
+                let opacity = self.expr(|k| k.alpha, "T");
+                filters += &format!(
+                    "format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*({opacity})/100',"
+                );
+            }
+            if self.keys.iter().any(|k| k.zoom != 100) {
+                let z = self.expr(|k| k.zoom, "t");
+                filters += &format!(
+                    "scale=w='max(2,2*trunc(iw*({z})/200))':h=-2:eval=frame:flags=bilinear,"
+                );
+            }
+        }
+        (filters, format!("x='{x}':y='{y}'"))
+    }
+    pub fn filmstrip(
+        &self,
+        exe: &Path,
+        start: u64,
+        stride: u64,
+        count: usize,
+    ) -> io::Result<Vec<u8>> {
+        if !self.video || start >= self.duration || stride == 0 || !(1..=64).contains(&count) {
+            return Err(invalid());
+        }
+        let mut cmd = ffmpeg(exe)?;
+        cmd.args([
+            "-nostdin",
+            "-protocol_whitelist",
+            "file",
+            "-ss",
+            &format!("{start}ms"),
+            "-threads",
+            "2",
+            "-i",
+        ])
+        .arg(&self.path);
+        let filters = format!(
+            "fps=30/{stride}:round=up,scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2"
+        );
+        let out = cmd
+            .args([
+                "-an",
+                "-vf",
+                &filters,
+                "-frames:v",
+                &count.to_string(),
+                "-pix_fmt",
+                "bgra",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .output()?;
+        if !out.status.success() || out.stdout.len() % (96 * 54 * 4) != 0 {
+            return Err(invalid());
+        }
+        Ok(out.stdout)
+    }
+}
+/// Remove the time range from all overlapping layers and advance later material.
+pub fn ripple(clips: &[Clip], a: u64, b: u64) -> Option<Vec<Clip>> {
+    if b <= a {
+        return None;
+    }
+    let mut next = Vec::new();
+    for clip in clips {
+        let end = clip.finish();
+        if end <= a {
+            next.push(clip.clone());
+            continue;
+        }
+        if clip.at < a && a - clip.at >= MIN {
+            let mut left = clip.clone();
+            left.end = clip.start + a - clip.at;
+            next.push(left)
+        }
+        if end > b && end - b >= MIN {
+            let mut right = clip.clone();
+            right.start += b.saturating_sub(clip.at);
+            right.at = clip.at.max(b) - (b - a);
+            next.push(right);
+        }
+    }
+    (next.len() <= MAX).then_some(next)
+}

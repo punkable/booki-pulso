@@ -35,8 +35,11 @@ impl Player {
 impl Editor {
     pub fn seek(&mut self, hwnd: HWND, pos: u64, play: bool) {
         self.player.pause(hwnd);
+        self.schedule(hwnd);
         let len = length(&self.clips);
         if len == 0 {
+            self.player.pos = 0;
+            self.player.current = None;
             return;
         }
         self.player.pos = if pos >= len && play {
@@ -115,6 +118,7 @@ impl Editor {
             }
             if p.pos >= len {
                 p.pause(hwnd);
+                self.schedule(hwnd);
                 self.status = "Fin de la reproducción.";
                 return;
             }

@@ -24,11 +24,15 @@ use windows_sys::Win32::{
     },
 };
 const LEFT: i32 = 142;
+mod film;
+mod layout;
 mod output;
 mod player;
+mod tools;
 use booki_estudio::{
+    notes::Notes,
     storage,
-    timeline::{length, load_project, save_project},
+    timeline::{frame, length, load_document, save_document, time},
 };
 const ROW: i32 = 66;
 #[path = "../../ui/native.rs"]
@@ -39,16 +43,33 @@ fn choose(hwnd: HWND, save: bool, project: bool) -> Option<PathBuf> {
     choose_at(hwnd, save, project, None)
 }
 fn choose_at(hwnd: HWND, save: bool, project: bool, folder: Option<PathBuf>) -> Option<PathBuf> {
+    choose_kind(hwnd, save, project, folder, false)
+}
+fn choose_kind(
+    hwnd: HWND,
+    save: bool,
+    project: bool,
+    folder: Option<PathBuf>,
+    subtitle: bool,
+) -> Option<PathBuf> {
     let initial = folder.map(|d| wide(&d.to_string_lossy()));
     let mut path = [0u16; 32768];
-    let filter = wide(if project {
+    let filter = wide(if subtitle {
+        "SubRip\0*.srt\0"
+    } else if project {
         "Proyecto de Estudio\0*.pulso\0"
     } else if save {
         "MP4\0*.mp4\0"
     } else {
         "Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0"
     });
-    let ext = wide(if project { "pulso" } else { "mp4" });
+    let ext = wide(if subtitle {
+        "srt"
+    } else if project {
+        "pulso"
+    } else {
+        "mp4"
+    });
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
@@ -90,7 +111,7 @@ enum Done {
     Clip(Clip),
     Saved,
     Played,
-    Project(Export, Vec<Clip>),
+    Project(Export, Vec<Clip>, Notes),
     Written,
     Usage(String),
     Cleared,
@@ -99,8 +120,9 @@ struct Editor {
     exe: PathBuf,
     format: Export,
     clips: Vec<Clip>,
-    undo: Vec<Vec<Clip>>,
-    redo: Vec<Vec<Clip>>,
+    notes: Notes,
+    undo: Vec<(Vec<Clip>, Notes)>,
+    redo: Vec<(Vec<Clip>, Notes)>,
     job: Option<Receiver<io::Result<Done>>>,
     drag: Option<Drag>,
     scroll: usize,
@@ -109,8 +131,12 @@ struct Editor {
     span: u64,
     zoom: u64,
     snap: bool,
-    divider: i32,
-    resizing: bool,
+    layout: layout::Layout,
+    resizing: u8,
+    scrub: Option<u64>,
+    input: Option<(HWND, Option<usize>)>,
+    animation: bool,
+    film: film::Film,
     hover: Option<usize>,
     width: i32,
     height: i32,
@@ -125,7 +151,7 @@ impl Editor {
         if self.auto == 0 || !self.pending_save || self.clips.is_empty() {
             return true;
         }
-        if storage::snapshot(self.format, &self.clips).is_err() {
+        if storage::snapshot_document(self.format, &self.clips, &self.notes).is_err() {
             self.status = "Error de autoguardado. Guarda una copia con Ctrl+S.";
             return false;
         }
@@ -153,24 +179,24 @@ impl Editor {
         let exe = self.exe.clone();
         self.status = "Abriendo proyecto…";
         self.job(hwnd, move || {
-            let (format, clips) = load_project(&exe, &path)?;
+            let (format, clips, notes) = load_document(&exe, &path)?;
             let _ = storage::remember(&path);
-            Ok(Done::Project(format, clips))
+            Ok(Done::Project(format, clips, notes))
         });
     }
     fn checkpoint(&mut self) {
         if self.undo.len() == 60 {
             self.undo.remove(0);
         }
-        self.undo.push(self.clips.clone());
+        self.undo.push((self.clips.clone(), self.notes.clone()));
         self.redo.clear();
         self.dirty = true;
         self.pending_save = true;
-        self.player.current = None;
     }
     fn fit(&mut self) {
         let max = self.clips.iter().map(Clip::finish).max().unwrap_or(10000);
         self.span = (max + max / 8).max(1000);
+        self.zoom = self.zoom.min(self.max_zoom());
         self.player.pos = self.player.pos.min(length(&self.clips));
         self.selected = self.selected.min(self.clips.len().saturating_sub(1));
         self.scroll = self.scroll.min(self.clips.len().saturating_sub(1));
@@ -224,8 +250,10 @@ impl Editor {
                 self.status =
                     "Proyecto guardado. Puede incluir rutas locales. Conserva los originales.";
             }
-            Ok(Ok(Done::Project(format, clips))) => {
+            Ok(Ok(Done::Project(format, clips, notes))) => {
+                self.notes = notes;
                 self.clips = clips;
+                self.zoom = 1;
                 self.format = format;
                 self.undo.clear();
                 self.redo.clear();
@@ -239,7 +267,11 @@ impl Editor {
             }
             Ok(Ok(Done::Played)) => self.status = "Prueba finalizada. No se guardó el audio.",
             Ok(Ok(Done::Saved)) => {
-                self.status = "Copia exportada. El proyecto sigue abierto.";
+                self.status = if self.notes.captions.is_empty() {
+                    "Copia exportada. El proyecto sigue abierto."
+                } else {
+                    "MP4 exportado. Guarda los subtítulos aparte como SRT."
+                };
             }
             _ => self.status = "No se pudo completar. Revisa el archivo y el espacio disponible.",
         }
@@ -249,7 +281,7 @@ impl Editor {
         }
     }
     fn action(&mut self, hwnd: HWND, id: usize) {
-        if self.job.is_some() || self.drag.is_some() {
+        if self.job.is_some() || self.drag.is_some() || self.scrub.is_some() {
             return;
         }
         if id >= 100 {
@@ -269,9 +301,10 @@ impl Editor {
             11..=13 => {
                 self.zoom = match id {
                     11 => (self.zoom / 2).max(1),
-                    12 => (self.zoom * 2).min(16),
+                    12 => (self.zoom * 2).min(self.max_zoom()),
                     _ => 1,
                 };
+                self.schedule(hwnd);
                 return;
             }
             _ => {}
@@ -279,13 +312,11 @@ impl Editor {
         let playing = self.player.playing;
         self.player.pause(hwnd);
         match id {
+            30..=51 => self.tools(hwnd, id),
             8 | 9 => {
-                let pos = if id == 8 {
-                    self.player.pos.saturating_sub(1000)
-                } else {
-                    self.player.pos + 1000
-                };
-                self.seek(hwnd, pos, false);
+                let index =
+                    frame(self.player.pos).saturating_add_signed(if id == 8 { -1 } else { 1 });
+                self.seek(hwnd, time(index), false);
             }
             14 => {
                 let paths = storage::projects();
@@ -365,9 +396,10 @@ impl Editor {
                         self.status = "Elige un nombre nuevo para conservar la versión anterior.";
                         return;
                     }
-                    let (format, clips) = (self.format, self.clips.clone());
+                    let (format, clips, notes) =
+                        (self.format, self.clips.clone(), self.notes.clone());
                     self.job(hwnd, move || {
-                        save_project(&path, format, &clips)?;
+                        save_document(&path, format, &clips, &notes)?;
                         let _ = storage::remember(&path);
                         Ok(Done::Written)
                     });
@@ -404,7 +436,10 @@ impl Editor {
                     (&mut self.redo, &mut self.undo)
                 };
                 if let Some(prev) = from.pop() {
-                    to.push(std::mem::replace(&mut self.clips, prev));
+                    to.push((
+                        std::mem::replace(&mut self.clips, prev.0),
+                        std::mem::replace(&mut self.notes, prev.1),
+                    ));
                     self.dirty = true;
                     self.pending_save = true;
                     self.player.current = None;
@@ -437,10 +472,18 @@ impl Editor {
             _ => {}
         }
     }
+    fn max_zoom(&self) -> u64 {
+        (self.span * 2400)
+            .div_ceil((self.width - LEFT - 24).max(100) as u64 * 1000)
+            .max(1)
+    }
     fn scale(&self) -> f64 {
         f64::from((self.width - LEFT - 24).max(1)) * self.zoom as f64 / self.span as f64
     }
     fn origin(&self) -> u64 {
+        if let Some(origin) = self.scrub {
+            return origin;
+        }
         let visible = self.span / self.zoom;
         self.player
             .pos
@@ -455,7 +498,7 @@ impl Editor {
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
-        if self.job.is_some() || self.drag.is_some() {
+        if self.job.is_some() || self.drag.is_some() || self.scrub.is_some() {
             return;
         }
         let top = self.top();
@@ -464,17 +507,33 @@ impl Editor {
                 self.action(hwnd, id);
                 return;
             }
+            if (62..top - 83).contains(&y)
+                && ((x - 220 - self.side()).abs() < 5
+                    || (x - self.width + 220 + self.side()).abs() < 5)
+            {
+                self.resizing = if x < self.width / 2 { 2 } else { 3 };
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                return;
+            }
             if (top - 85..top - 79).contains(&y) {
-                self.resizing = true;
+                self.resizing = 1;
                 unsafe {
                     SetCapture(hwnd);
                 }
                 return;
             }
             if (top - 34..top).contains(&y) && x >= LEFT {
+                self.scrub = Some(self.origin());
+                unsafe {
+                    SetCapture(hwnd);
+                }
                 self.seek(
                     hwnd,
-                    self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
+                    time(frame(
+                        self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
+                    )),
                     self.player.playing,
                 );
                 return;
@@ -506,6 +565,16 @@ impl Editor {
         } else {
             Handle::Move
         };
+        if self.stride() == 1 && matches!(handle, Handle::Move) && unsafe { GetKeyState(16) } >= 0 {
+            self.seek(
+                hwnd,
+                time(frame(
+                    self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
+                )),
+                false,
+            );
+            return;
+        }
         self.drag = Some(Drag {
             index: i,
             clip: c.clone(),
@@ -523,7 +592,17 @@ impl Editor {
             let delta = if matches!(d.handle, Handle::Volume) {
                 i64::from(d.y - y) * 3
             } else {
-                (f64::from(x - d.x) / d.px_ms).round() as i64
+                let raw = (f64::from(x - d.x) / d.px_ms).round() as i64;
+                let edge = if matches!(d.handle, Handle::Right) {
+                    d.clip.finish()
+                } else {
+                    d.clip.at
+                };
+                if raw == 0 {
+                    0
+                } else {
+                    time(frame(edge.saturating_add_signed(raw))) as i64 - edge as i64
+                }
             };
             let mut next = d.clip.drag(d.handle, delta);
             if self.snap && !matches!(d.handle, Handle::Volume) {
@@ -664,6 +743,7 @@ impl Editor {
             GetClientRect(hwnd, &mut r);
             self.width = r.right;
             self.height = r.bottom;
+            self.zoom = self.zoom.min(self.max_zoom());
             let dc = CreateCompatibleDC(window);
             let bitmap = CreateCompatibleBitmap(window, r.right, r.bottom);
             let old = SelectObject(dc, bitmap);
@@ -705,7 +785,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
     match msg {
         WM_GETMINMAXINFO if l != 0 => {
             unsafe {
-                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 970, y: 635 };
+                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 1120, y: 635 };
             }
             return true;
         }
@@ -714,10 +794,41 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             ui.paint(hwnd);
             return true;
         }
-        WM_SIZE => {}
+        WM_SIZE => ui.schedule(hwnd),
+        WM_LBUTTONDOWN | WM_RBUTTONUP if ui.input.is_some() => ui.finish_text(hwnd, true),
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
-        WM_MOUSEMOVE if ui.resizing => {
-            ui.divider = (y + 82).clamp(370, (ui.height - 108).max(370)) - ui.height * 3 / 5;
+        WM_MOUSEMOVE if ui.scrub.is_some() => {
+            let pos = ui.origin() + ((x - LEFT).max(0) as f64 / ui.scale()) as u64;
+            ui.player.pause(hwnd);
+            ui.player.pos = time(frame(pos)).min(length(&ui.clips).saturating_sub(1));
+            unsafe {
+                SetTimer(hwnd, 5, 70, None);
+            }
+        }
+        WM_TIMER if w == 5 => {
+            unsafe {
+                KillTimer(hwnd, 5);
+            }
+            ui.seek(hwnd, ui.player.pos, false);
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.scrub.is_some() => {
+            ui.scrub = None;
+            unsafe {
+                KillTimer(hwnd, 5);
+                ReleaseCapture();
+            }
+            ui.seek(hwnd, ui.player.pos, false);
+        }
+        WM_MOUSEMOVE if ui.resizing == 1 => {
+            ui.layout.split = (y + 82).clamp(370, (ui.height - 108).max(370)) - ui.height * 3 / 5;
+        }
+        WM_MOUSEMOVE if ui.resizing > 1 => {
+            ui.layout.side = (if ui.resizing == 2 {
+                x - 220
+            } else {
+                ui.width - x - 220
+            })
+            .clamp(0, 300);
         }
         WM_MOUSEMOVE if ui.drag.is_none() => {
             let next = ui.hit(x, y);
@@ -726,13 +837,22 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                     SetCursor(LoadCursorW(null_mut(), IDC_SIZENS));
                 }
             }
+            if (62..ui.top() - 83).contains(&y)
+                && ((x - 220 - ui.side()).abs() < 5 || (x - ui.width + 220 + ui.side()).abs() < 5)
+            {
+                unsafe {
+                    SetCursor(LoadCursorW(null_mut(), IDC_SIZEWE));
+                }
+            }
             if ui.hover == next {
                 return true;
             }
             ui.hover = next;
         }
-        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.resizing => {
-            ui.resizing = false;
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.resizing != 0 => {
+            ui.resizing = 0;
+            ui.save_layout();
+            ui.schedule(hwnd);
             unsafe {
                 ReleaseCapture();
             }
@@ -741,6 +861,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         WM_LBUTTONUP | WM_CAPTURECHANGED => ui.up(hwnd),
         WM_MOUSEWHEEL if w & 8 != 0 => ui.action(hwnd, if (w >> 16) as i16 > 0 { 12 } else { 11 }),
         WM_MOUSEWHEEL if ui.drag.is_none() => {
+            ui.schedule(hwnd);
             ui.scroll = if (w >> 16) as i16 > 0 {
                 ui.scroll.saturating_sub(1)
             } else {
@@ -748,6 +869,9 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             };
         }
         WM_KEYDOWN if unsafe { GetKeyState(17) } < 0 => match w {
+            84 => ui.edit_text(hwnd),
+            66 => ui.action(hwnd, 32),
+            68 => ui.action(hwnd, 33),
             90 => ui.action(hwnd, 1),
             89 => ui.action(hwnd, 2),
             79 => ui.action(hwnd, 4),
@@ -755,6 +879,24 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             73 => ui.action(hwnd, 0),
             _ => return false,
         },
+        WM_KEYDOWN if matches!(w, 37 | 39 | 46 | 77 | 219 | 221) => ui.action(
+            hwnd,
+            match w {
+                37 => 8,
+                39 => 9,
+                77 => 36,
+                219 => 50,
+                221 => 51,
+                _ => {
+                    if unsafe { GetKeyState(16) } < 0 {
+                        35
+                    } else {
+                        34
+                    }
+                }
+            },
+        ),
+        WM_TIMER if w == 4 => ui.frames(hwnd),
         WM_KEYDOWN if w == 32 && l & (1 << 30) == 0 => ui.action(hwnd, 6),
         WM_TIMER if w == 2 => {
             let before = (
@@ -782,6 +924,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         }
         WM_TIMER => ui.poll(hwnd),
         WM_CLOSE => {
+            ui.finish_text(hwnd, true);
             ui.player.pause(hwnd);
             if ui.drag.is_none() {
                 ui.autosave();
@@ -819,8 +962,13 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         span: 10000,
         zoom: 1,
         snap: true,
-        divider: 0,
-        resizing: false,
+        layout: layout::Layout::load(),
+        resizing: 0,
+        scrub: None,
+        input: None,
+        animation: false,
+        film: Default::default(),
+        notes: Default::default(),
         hover: None,
         dirty: false,
         pending_save: false,
@@ -889,6 +1037,23 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         });
         let mut message = MSG::default();
         while GetMessageW(&mut message, null_mut(), 0, 0) > 0 {
+            if message.message == WM_KEYDOWN
+                && matches!(message.wParam, 13 | 27)
+                && APP.with(|state| {
+                    let mut guard = state.borrow_mut();
+                    let Some(ui) = guard.as_mut() else {
+                        return false;
+                    };
+                    if ui.input.is_some() {
+                        ui.finish_text(hwnd, message.wParam == 13);
+                        true
+                    } else {
+                        false
+                    }
+                })
+            {
+                continue;
+            }
             TranslateMessage(&message);
             DispatchMessageW(&message);
         }
@@ -977,7 +1142,7 @@ mod pictures {
         ui.player.pos = 2600;
         ui.player.current = Some(preview(&ui.exe, ui.format, &ui.clips, 2600).unwrap());
         ui.status = "Pausa    ·    Espacio para reproducir";
-        screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
+
         // Play across the first block boundary and pause using the same controls as the window.
         let hwnd = unsafe {
             CreateWindowExW(
@@ -996,6 +1161,20 @@ mod pictures {
             )
         };
         assert!(!hwnd.is_null());
+        let strips = |ui: &mut Editor| {
+            ui.schedule(hwnd);
+            ui.frames(hwnd);
+            let wait = std::time::Instant::now();
+            while ui.film.pending.is_some() {
+                assert!(wait.elapsed().as_secs() < 30);
+                std::thread::sleep(std::time::Duration::from_millis(40));
+                ui.frames(hwnd);
+            }
+            assert!(!ui.film.strips.is_empty());
+        };
+        ui.notes.marks = vec![1500, 5200];
+        strips(&mut ui);
+        screenshot("estudio.png", ui.width, ui.height, |dc| ui.draw(dc));
         ui.down(hwnd, ui.width - 180, 183, false);
         assert_eq!(ui.clips[1].gain, 75);
         ui.down(hwnd, ui.width - 38, 183, false);
@@ -1009,6 +1188,10 @@ mod pictures {
         ui.down(hwnd, ui.width - 60, ui.top() - 62, false);
         assert_eq!(ui.zoom, 1);
         ui.down(hwnd, LEFT, ui.top() - 20, false);
+        ui.scrub = None;
+        unsafe {
+            ReleaseCapture();
+        }
         ui.action(hwnd, 6);
         let start = std::time::Instant::now();
         while ui.player.pos < 2200 {
@@ -1024,8 +1207,40 @@ mod pictures {
         ui.player.current =
             Some(booki_estudio::timeline::still(&ui.exe, ui.format, &ui.clips, 4700).unwrap());
         ui.zoom = 2;
-        ui.divider = 50;
+        ui.layout.split = 50;
+        strips(&mut ui);
         screenshot("vertical.png", ui.width, ui.height, |dc| ui.draw(dc));
+        ui.selected = 0;
+        ui.animation = true;
+        ui.format = Export {
+            aspect: Aspect::Landscape,
+            frame: Frame::FitColor,
+            resolution: Resolution::FullHd,
+        };
+        ui.layout.split = 0;
+        ui.layout.swapped = true;
+        ui.layout.side = 32;
+        ui.player.pos = 2600;
+        ui.tools(hwnd, 40);
+        ui.player.pos = 2800;
+        ui.tools(hwnd, 42);
+        ui.tools(hwnd, 44);
+        assert_eq!(ui.clips[0].keys.len(), 2);
+        ui.player.pause(hwnd);
+        ui.action(hwnd, 38);
+        assert_eq!(ui.stride(), 1);
+        ui.player.current = Some(
+            booki_estudio::timeline::still(&ui.exe, ui.format, &ui.clips, ui.player.pos).unwrap(),
+        );
+        ui.status = "Flechas para avanzar o retroceder un fotograma";
+        strips(&mut ui);
+        screenshot("detalle.png", ui.width, ui.height, |dc| ui.draw(dc));
+        let before = ui.clips.len();
+        ui.tools(hwnd, 32);
+        assert_eq!(ui.clips.len(), before + 1);
+        ui.action(hwnd, 1);
+        assert_eq!(ui.clips.len(), before);
+        ui.player.pause(hwnd);
         unsafe {
             DestroyWindow(hwnd);
         }

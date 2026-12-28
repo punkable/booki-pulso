@@ -1,7 +1,8 @@
 //! Disposable waveforms and private snapshots live outside the installation.
 use crate::{
     Export,
-    timeline::{Clip, save_project},
+    notes::Notes,
+    timeline::{Clip, save_document},
 };
 use std::{
     fs, io,
@@ -34,13 +35,16 @@ pub fn recent() -> Option<PathBuf> {
     files(&root()?.join("recovery"), "pulso").pop()
 }
 pub fn snapshot(format: Export, clips: &[Clip]) -> io::Result<()> {
+    snapshot_document(format, clips, &Notes::default())
+}
+pub fn snapshot_document(format: Export, clips: &[Clip], notes: &Notes) -> io::Result<()> {
     let dir = root().ok_or(io::ErrorKind::NotFound)?.join("recovery");
     fs::create_dir_all(&dir)?;
     let id = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_err(io::Error::other)?
         .as_nanos();
-    save_project(&dir.join(format!("{id:032x}.pulso")), format, clips)?;
+    save_document(&dir.join(format!("{id:032x}.pulso")), format, clips, notes)?;
     for stale in files(&dir, "pulso").into_iter().rev().skip(30) {
         let _ = fs::remove_file(stale);
     }

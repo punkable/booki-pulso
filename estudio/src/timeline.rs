@@ -1,6 +1,8 @@
 //! All edits use integer milliseconds. Only an explicit export writes a video.
-use crate::Export;
+use crate::{Export, notes::Notes};
+mod edit;
 use booki_media::{ffmpeg, folder, probe, publish, run};
+pub use edit::*;
 use serde::{Deserialize, Serialize};
 use std::{
     fs, io,
@@ -20,6 +22,8 @@ pub struct Clip {
     pub video: bool,
     pub audio: bool,
     pub gain: u16,
+    #[serde(default)]
+    pub keys: Vec<Key>,
     pub denoise: bool,
     pub voice: bool,
     pub inset: bool,
@@ -39,7 +43,7 @@ pub enum Handle {
 fn invalid() -> io::Error {
     io::ErrorKind::InvalidInput.into()
 }
-const MIN: u64 = 100;
+const MIN: u64 = 33;
 pub const MAX: usize = 12;
 
 impl Clip {
@@ -81,6 +85,7 @@ impl Clip {
             video: true,
             audio,
             gain: 100,
+            keys: vec![],
             denoise: false,
             voice: false,
             inset,
@@ -185,6 +190,7 @@ impl Clip {
         }
         let mut audio = self.clone();
         audio.video = false;
+        audio.keys.clear();
         self.audio = false;
         Some(audio)
     }
@@ -234,6 +240,7 @@ pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Re
         c.end > c.duration
             || c.start >= c.end
             || c.at > 86_400_000
+            || !c.valid_keys()
             || c.gain > 200
             || (!c.audio && !c.video)
     }) {
@@ -307,12 +314,8 @@ fn compose(
                     .replace("[front]", &format!("[front{i}]"))
             };
             let margin = 32 * w / format.size().0;
-            let pos = if c.inset {
-                format!("W-w-{margin}:H-h-{margin}")
-            } else {
-                "0:0".into()
-            };
-            graph.push_str(&format!(";{chain};[base{i}]setpts=PTS-STARTPTS+{}/1000/TB[layer{i}];[v{layer}][layer{i}]overlay={pos}:repeatlast=0:eof_action=pass:enable='between(t,{:.3},{:.3})'[v{}]",c.at,c.at as f64/1000.,c.finish() as f64/1000.,layer+1));
+            let (filters, pos) = c.transform(margin);
+            graph.push_str(&format!(";{chain};[base{i}]{filters}settb=AVTB,setpts=PTS-STARTPTS+{}/1000/TB[layer{i}];[v{layer}][layer{i}]overlay={pos}:repeatlast=0:eof_action=pass:enable='between(t,{:.3},{:.3})'[v{}]",c.at,c.at as f64/1000.,c.finish() as f64/1000.,layer+1));
             layer += 1;
         }
         if c.audio {
@@ -339,6 +342,8 @@ struct Project {
     size: (u32, u32),
     frame: String,
     layers: Vec<Clip>,
+    #[serde(default)]
+    notes: Notes,
 }
 fn project_file(path: &Path) -> bool {
     path.is_absolute()
@@ -347,8 +352,16 @@ fn project_file(path: &Path) -> bool {
             .is_some_and(|v| v.eq_ignore_ascii_case("pulso"))
 }
 pub fn save_project(path: &Path, format: Export, clips: &[Clip]) -> io::Result<()> {
+    save_document(path, format, clips, &Notes::default())
+}
+pub fn save_document(path: &Path, format: Export, clips: &[Clip], notes: &Notes) -> io::Result<()> {
     use std::io::Write;
-    if !project_file(path) || path.exists() || clips.is_empty() || clips.len() > MAX {
+    if !notes.valid()
+        || !project_file(path)
+        || path.exists()
+        || clips.is_empty()
+        || clips.len() > MAX
+    {
         return Err(invalid());
     }
     let mut layers = clips.to_vec();
@@ -363,6 +376,7 @@ pub fn save_project(path: &Path, format: Export, clips: &[Clip]) -> io::Result<(
         size: format.size(),
         frame: format!("{:?}", format.frame),
         layers,
+        notes: notes.clone(),
     })?;
     if bytes.len() > 262144 {
         return Err(invalid());
@@ -381,6 +395,9 @@ pub fn save_project(path: &Path, format: Export, clips: &[Clip]) -> io::Result<(
     result
 }
 pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> {
+    load_document(exe, path).map(|(format, clips, _)| (format, clips))
+}
+pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, Notes)> {
     use crate::Frame::*;
     use booki_media::{Aspect::*, Resolution::*};
     use std::io::Read;
@@ -394,7 +411,11 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
         return Err(invalid());
     }
     let mut project: Project = serde_json::from_slice(&bytes)?;
-    if project.version != 1 || project.layers.is_empty() || project.layers.len() > MAX {
+    if !project.notes.valid()
+        || project.version != 1
+        || project.layers.is_empty()
+        || project.layers.len() > MAX
+    {
         return Err(invalid());
     }
     let (aspect, resolution) = match project.size {
@@ -415,6 +436,7 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
         if c.end > c.duration
             || c.end.saturating_sub(c.start) < MIN
             || c.at > 86400000
+            || !c.valid_keys()
             || c.gain > 200
             || !(c.audio || c.video)
         {
@@ -462,6 +484,7 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
             frame,
         },
         project.layers,
+        project.notes,
     ))
 }
 
@@ -583,6 +606,7 @@ mod tests {
             video: true,
             audio: true,
             gain: 100,
+            keys: vec![],
             denoise: false,
             voice: false,
             inset: false,
@@ -599,7 +623,7 @@ mod tests {
         assert_eq!(v.finish(), 4700);
         assert_eq!(
             v.drag(Handle::Left, 50000).end - v.drag(Handle::Left, 50000).start,
-            100
+            33
         );
     }
 }

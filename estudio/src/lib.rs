@@ -1,4 +1,5 @@
 //! Project export settings and target-size estimation.
+pub mod notes;
 pub mod silence;
 pub mod storage;
 pub mod timeline;

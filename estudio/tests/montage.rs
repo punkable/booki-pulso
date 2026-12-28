@@ -45,6 +45,56 @@ fn synthetic_montage() {
             .success()
     );
     let mut base = Clip::open(&exe, &input, false).unwrap();
+    use booki_estudio::timeline::{Key, frame, ripple, time};
+    for index in 0..1000 {
+        assert_eq!(frame(time(index)), index);
+    }
+    let (a, b) = base.split(time(18)).unwrap();
+    assert!(a.audio && b.audio && a.video && b.video);
+    assert_eq!((a.end, b.at, b.start), (600, 600, 600));
+    let cut = ripple(&[base.clone(), b], 200, 600).unwrap();
+    assert_eq!(cut[1].at, 200);
+    assert_eq!(cut[2].at, 200);
+    assert_eq!(cut[0].finish(), 200);
+    let strip = base.filmstrip(&exe, 0, 1, 10).unwrap();
+    assert_eq!(strip.len(), 10 * 96 * 54 * 4);
+    assert_ne!(strip[..96 * 54 * 4], strip[96 * 54 * 4..2 * 96 * 54 * 4]);
+    let mut animated = base.clone();
+    animated.put_key(Key {
+        ms: 0,
+        zoom: 100,
+        x: 0,
+        y: 0,
+        alpha: 100,
+    });
+    animated.put_key(Key {
+        ms: 1000,
+        zoom: 120,
+        x: 5,
+        y: -10,
+        alpha: 60,
+    });
+    assert_eq!(animated.key(500).alpha, 80);
+    let format = Export::vertical(Resolution::FullHd);
+    let layer = animated.drag(Handle::Right, -1000);
+    let document = dir.join("keys.pulso");
+    let notes = booki_estudio::notes::Notes {
+        marks: vec![100],
+        captions: vec![booki_estudio::notes::Caption {
+            at: 0,
+            end: 800,
+            text: "Subtítulo".into(),
+        }],
+    };
+    booki_estudio::timeline::save_document(&document, format, std::slice::from_ref(&layer), &notes)
+        .unwrap();
+    let (_, loaded, notes) = booki_estudio::timeline::load_document(&exe, &document).unwrap();
+    assert_eq!(loaded[0].keys, layer.keys);
+    assert_eq!(notes.captions[0].text, "Subtítulo");
+    assert_eq!(notes.marks, [100]);
+    let av = preview(&exe, format, std::slice::from_ref(&layer), 0).unwrap();
+    assert_ne!(av.frame(0), av.frame(700));
+    render(&exe, &dir.join("animated.mp4"), format, &[layer]).unwrap();
     assert!(base.waveform(&exe).unwrap().iter().any(|v| *v > 0));
     let mut sound = base
         .detach()

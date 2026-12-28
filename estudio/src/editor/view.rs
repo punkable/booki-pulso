@@ -16,10 +16,11 @@ fn clock(ms: u64) -> String {
 }
 impl Editor {
     pub fn top(&self) -> i32 {
-        (self.height * 3 / 5 + self.divider).clamp(370, (self.height - 108).max(370))
+        (self.height * 3 / 5 + self.layout.split).clamp(370, (self.height - 108).max(370))
     }
     fn controls(&self) -> Vec<Control> {
         let (w, b) = (self.width, self.top() - 80);
+        let (m, x, d) = self.columns();
         let mut buttons = Vec::with_capacity(24);
         let mut put = |id, area, label, glyph| {
             buttons.push(Control {
@@ -34,8 +35,13 @@ impl Editor {
         put(14, rect(459, 13, 116, 34), "Recientes", "\u{e823}");
         put(7, rect(w - 278, 13, 110, 34), "Espacio", "\u{eda2}");
         put(3, rect(w - 158, 12, 142, 36), "Exportar MP4", "\u{e898}");
-        put(0, rect(23, 122, 180, 34), "Añadir vídeo", "\u{e710}");
-        put(15, rect(23, b - 46, 180, 32), "Recuperaciones", "\u{e81c}");
+        put(0, rect(m, 122, 180 + d, 34), "Añadir vídeo", "\u{e710}");
+        put(
+            15,
+            rect(m, b - 46, 180 + d, 32),
+            "Recuperaciones",
+            "\u{e81c}",
+        );
         put(
             6,
             rect(w / 2 - 20, b - 50, 40, 40),
@@ -50,13 +56,61 @@ impl Editor {
         put(9, rect(w / 2 + 32, b - 46, 34, 32), "", "\u{e893}");
         put(1, rect(147, b + 6, 36, 32), "", "\u{e7a7}");
         put(2, rect(187, b + 6, 36, 32), "", "\u{e7a6}");
-        put(10, rect(240, b + 6, 109, 32), "Imán", "\u{e71b}");
+        put(10, rect(229, b + 6, 36, 32), "", "\u{e71b}");
+        put(30, rect(w - 366, 13, 40, 34), "", "\u{e8ab}");
+        put(31, rect(w - 322, 13, 38, 34), "", "\u{e777}");
+        put(32, rect(274, b + 6, 89, 32), "Dividir", "\u{e8c6}");
+        put(33, rect(368, b + 6, 91, 32), "Separar", "\u{e8d6}");
+        put(34, rect(464, b + 6, 99, 32), "Eliminar", "\u{e74d}");
+        put(
+            35,
+            rect(568, b + 6, 154, 32),
+            "Eliminar y cerrar",
+            "\u{e76b}",
+        );
+        put(36, rect(727, b + 6, 36, 32), "", "\u{e7c1}");
+        put(37, rect(768, b + 6, 36, 32), "", "\u{e7f0}");
+        put(38, rect(w - 278, b + 6, 38, 32), "", "\u{e8a3}");
         put(11, rect(w - 234, b + 6, 34, 32), "", "\u{e738}");
         put(12, rect(w - 134, b + 6, 34, 32), "", "\u{e710}");
         put(13, rect(w - 92, b + 6, 76, 32), "Ajustar", "");
         if let Some(clip) = self.clips.get(self.selected) {
-            let x = w - 203;
-            if clip.audio {
+            if clip.video {
+                put(
+                    39,
+                    rect(x + 96 + d, 77, 84, 30),
+                    if self.animation { "Ajustes" } else { "Animar" },
+                    "",
+                );
+            }
+            if self.animation && clip.video {
+                let k = clip.key(time(frame(self.player.pos)));
+                put(
+                    40,
+                    rect(x, 117, 180 + d, 31),
+                    if clip.keys.iter().any(|v| v.ms == k.ms) {
+                        "Quitar clave"
+                    } else {
+                        "Añadir clave"
+                    },
+                    "\u{e734}",
+                );
+                for j in 0..4 {
+                    let y = 154 + j * 33;
+                    put(
+                        41 + 2 * j as usize,
+                        rect(x + 119 + d, y, 28, 27),
+                        "",
+                        "\u{e738}",
+                    );
+                    put(
+                        42 + 2 * j as usize,
+                        rect(x + 151 + d, y, 28, 27),
+                        "",
+                        "\u{e710}",
+                    );
+                }
+            } else if clip.audio {
                 put(20, rect(x, 172, 34, 30), "", "\u{e738}");
                 put(21, rect(x + 146, 172, 34, 30), "", "\u{e710}");
                 put(
@@ -86,7 +140,8 @@ impl Editor {
         buttons
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
-        if (23..203).contains(&x) && (168..self.top() - 132).contains(&y) {
+        let (m, _, d) = self.columns();
+        if (m..m + 180 + d).contains(&x) && (168..self.top() - 132).contains(&y) {
             let index = self.scroll + ((y - 168) / 61) as usize;
             if index < self.clips.len()
                 && 168 + (index - self.scroll) as i32 * 61 + 56 <= self.top() - 132
@@ -103,7 +158,7 @@ impl Editor {
         let c = Canvas(dc);
         let (w, h, top) = (self.width, self.height, self.top());
         let b = top - 80;
-        let x = w - 203;
+        let (m, x, d) = self.columns();
         c.block(rect(0, 0, w, h), BG, 0);
         c.logo(18, 14);
         c.text(rect(60, 9, 82, 40), "Pulso", INK, -21);
@@ -114,21 +169,21 @@ impl Editor {
             format!("Autoguardado   {} s", self.auto)
         };
         c.text(
-            rect(590, 12, w - 880, 34),
+            rect(590, 12, (w - 964).max(0), 34),
             &auto,
             if self.pending_save { GOLD } else { DIM },
             13,
         );
         for area in [
-            rect(10, 62, 206, b - 67),
-            rect(224, 62, w - 448, b - 67),
-            rect(w - 216, 62, 206, b - 67),
+            rect(10, 62, 206 + d, b - 67),
+            rect(224 + d, 62, w - 448 - 2 * d, b - 67),
+            rect(w - 216 - d, 62, 206 + d, b - 67),
         ] {
             c.block(area, PANEL, 12);
         }
-        c.text(rect(24, 76, 170, 34), "Medios", INK, -18);
+        c.text(rect(m, 76, 170, 34), "Medios", INK, -18);
         c.center(
-            rect(165, 79, 38, 26),
+            rect(m + 142 + d, 79, 38, 26),
             &self.clips.len().to_string(),
             DIM,
             -14,
@@ -140,7 +195,7 @@ impl Editor {
             }
             let active = i == self.selected;
             c.block(
-                rect(23, y, 180, 55),
+                rect(m, y, 180 + d, 55),
                 if active {
                     0x303941
                 } else if self.hover == Some(i + 100) {
@@ -151,16 +206,16 @@ impl Editor {
                 8,
             );
             if active {
-                c.block(rect(23, y + 10, 3, 35), GOLD, 1);
+                c.block(rect(m, y + 10, 3, 35), GOLD, 1);
             }
-            let r = rect(32, y + 10, 62, 35);
+            let r = rect(m + 9, y + 10, 62, 35);
             if clip.video {
                 c.image(r, &clip.poster, 96, 54);
             } else {
                 c.icon(r, "\u{e8d6}", MINT, 20);
             }
             c.text(
-                rect(101, y + 6, 94, 21),
+                rect(m + 78, y + 6, 94 + d, 21),
                 if clip.video {
                     if clip.inset {
                         "Superposición"
@@ -174,30 +229,30 @@ impl Editor {
                 -13,
             );
             c.text(
-                rect(101, y + 26, 99, 22),
+                rect(m + 78, y + 26, 99 + d, 22),
                 &clock(clip.end - clip.start),
                 DIM,
                 13,
             );
         }
-        c.text(rect(240, 68, 115, 34), "Visor", INK, -16);
+        c.text(rect(240 + d, 68, 115, 34), "Visor", INK, -16);
         let (fw, fh) = self.format.size();
         c.text(
-            rect(w - 392, 68, 165, 34),
+            rect(w - 392 - d, 68, 165, 34),
             &format!("{fw} × {fh}    ·    30 fps"),
             DIM,
             14,
         );
-        let avail = (w - 476, b - 162);
+        let avail = (w - 476 - 2 * d, b - 162);
         let scale = (avail.0 as f32 / fw as f32).min(avail.1 as f32 / fh as f32);
         let (dw, dh) = ((fw as f32 * scale) as i32, (fh as f32 * scale) as i32);
         let screen = rect((w - dw) / 2, 103 + (avail.1 - dh) / 2, dw, dh);
-        c.block(rect(236, 103, w - 472, avail.1), 0x0e0d0c, 7);
+        c.block(rect(236 + d, 103, w - 472 - 2 * d, avail.1), 0x0e0d0c, 7);
         if let Some(v) = &self.player.current {
             c.image(screen, v.frame(self.player.pos), v.w as i32, v.h as i32);
         } else {
             c.center(
-                rect(243, 103 + avail.1 / 2 - 19, w - 486, 38),
+                rect(243 + d, 103 + avail.1 / 2 - 19, w - 486 - 2 * d, 38),
                 if self.clips.is_empty() {
                     "Añade un vídeo o abre un proyecto"
                 } else {
@@ -208,52 +263,87 @@ impl Editor {
             );
         }
         c.text(
-            rect(243, b - 46, 124, 32),
+            rect(243 + d, b - 46, 124, 32),
             &clock(self.player.pos),
             GOLD,
             -15,
         );
         c.center(
-            rect(w - 361, b - 46, 124, 32),
+            rect(w - 361 - d, b - 46, 124, 32),
             &clock(length(&self.clips)),
             DIM,
             14,
         );
-        c.text(rect(x, 76, 180, 34), "Propiedades", INK, -18);
+        if let Some(sub) = self
+            .notes
+            .captions
+            .iter()
+            .find(|s| (s.at..s.end).contains(&self.player.pos))
+        {
+            let caption = rect(w / 2 - avail.0 / 3, screen.bottom - 36, avail.0 * 2 / 3, 28);
+            c.block(caption, BG, 5);
+            c.center(caption, &sub.text, INK, -15);
+        }
+        c.text(rect(x, 76, 100 + d, 34), "Propiedades", INK, -16);
         if let Some(clip) = self.clips.get(self.selected) {
-            c.text(rect(x, 111, 180, 27), &clip.name(), DIM, 14);
-            if clip.audio {
-                c.text(rect(x, 142, 180, 27), "Volumen", INK, -14);
-                c.center(
-                    rect(x + 35, 172, 110, 30),
-                    &format!("{} %", clip.gain),
-                    MINT,
-                    -17,
-                );
+            if self.animation && clip.video {
+                let k = clip.key(time(frame(self.player.pos)));
+                for (j, (name, v)) in [
+                    ("Escala", k.zoom),
+                    ("Pos. X", k.x),
+                    ("Pos. Y", k.y),
+                    ("Opacidad", k.alpha),
+                ]
+                .iter()
+                .enumerate()
+                {
+                    c.text(rect(x, 154 + j as i32 * 33, 62, 27), name, DIM, 13);
+                    c.center(
+                        rect(x + 63 + d, 154 + j as i32 * 33, 56, 27),
+                        &format!("{v} %"),
+                        GOLD,
+                        -14,
+                    );
+                }
             } else {
-                c.text(rect(x, 142, 180, 27), "Posición del vídeo", INK, -14);
-                c.text(
-                    rect(x, 222, 180, 32),
-                    &format!("Inicio   {}", clock(clip.at)),
-                    DIM,
-                    14,
-                );
-                c.text(
-                    rect(x, 252, 180, 32),
-                    &format!("Final    {}", clock(clip.finish())),
-                    DIM,
-                    14,
-                );
+                c.text(rect(x, 111, 180 + d, 27), &clip.name(), DIM, 14);
+                if clip.audio {
+                    c.text(rect(x, 142, 180, 27), "Volumen", INK, -14);
+                    c.center(
+                        rect(x + 35, 172, 110, 30),
+                        &format!("{} %", clip.gain),
+                        MINT,
+                        -17,
+                    );
+                } else {
+                    c.text(rect(x, 142, 180, 27), "Posición del vídeo", INK, -14);
+                    c.text(
+                        rect(x, 222, 180, 32),
+                        &format!("Inicio   {}", clock(clip.at)),
+                        DIM,
+                        14,
+                    );
+                    c.text(
+                        rect(x, 252, 180, 32),
+                        &format!("Final    {}", clock(clip.finish())),
+                        DIM,
+                        14,
+                    );
+                }
             }
         } else {
             c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
         }
         c.block(rect(w / 2 - 26, b - 4, 52, 3), LINE, 1);
         c.block(rect(10, b + 1, w - 20, h - b - 30), PANEL, 10);
-        c.text(rect(26, b + 5, 119, 34), "Montaje", INK, -17);
+        c.text(rect(26, b + 5, 119, 34), "Línea de tiempo", INK, -17);
         c.center(
             rect(w - 199, b + 6, 65, 32),
-            &format!("{} %", self.zoom * 100),
+            &if self.stride() == 1 {
+                "1 fot.".into()
+            } else {
+                format!("{} %", self.zoom * 100)
+            },
             INK,
             -13,
         );
@@ -268,7 +358,9 @@ impl Editor {
                 || id == 2 && self.redo.is_empty()
                 || matches!(id, 3 | 5 | 6 | 8 | 9) && self.clips.is_empty();
             let primary = matches!(id, 3 | 6);
-            let active = (id == 10 && self.snap)
+            let active = (id == 39 && self.animation)
+                || (id == 38 && self.stride() == 1)
+                || (id == 10 && self.snap)
                 || self.clips.get(self.selected).is_some_and(|t| match id {
                     22 => t.denoise,
                     23 => t.voice,
@@ -314,21 +406,46 @@ impl Editor {
             }
         }
         c.block(rect(20, b + 44, w - 40, 1), CARD, 0);
-        let step = [
-            10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 600000,
-            1800000, 3600000, 7200000, 14400000, 28800000,
-        ]
-        .into_iter()
-        .find(|n| *n as f64 * self.scale() > 85.)
-        .unwrap_or(28800000);
-        let mut t = self.origin() / step * step;
-        while t <= self.origin() + self.span / self.zoom {
-            let xx = self.px(t);
-            if xx >= LEFT && xx + 65 < w - 14 {
-                c.text(rect(xx, top - 33, 81, 24), &clock(t), DIM, 12);
-                c.block(rect(xx, top - 8, 1, h - top - 25), LINE, 0);
+        if self.stride() == 1 {
+            for f in frame(self.origin())..=frame(self.origin() + self.span / self.zoom) {
+                let xx = self.px(time(f));
+                if xx >= LEFT && xx < w - 54 {
+                    c.text(
+                        rect(xx + 2, top - 33, 60, 25),
+                        &format!("{}f", f),
+                        if f == frame(self.player.pos) {
+                            GOLD
+                        } else {
+                            DIM
+                        },
+                        -13,
+                    );
+                    c.block(rect(xx, top - 7, 1, h - top - 23), LINE, 0);
+                }
             }
-            t += step;
+        } else {
+            let step = [
+                10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 30000, 60000, 300000, 600000,
+                1800000, 3600000, 7200000, 14400000, 28800000,
+            ]
+            .into_iter()
+            .find(|n| *n as f64 * self.scale() > 85.)
+            .unwrap_or(28800000);
+            let mut t = self.origin() / step * step;
+            while t <= self.origin() + self.span / self.zoom {
+                let xx = self.px(t);
+                if xx >= LEFT && xx + 65 < w - 14 {
+                    c.text(rect(xx, top - 33, 81, 24), &clock(t), DIM, 12);
+                    c.block(rect(xx, top - 8, 1, h - top - 25), LINE, 0);
+                }
+                t += step;
+            }
+        }
+        for &ms in &self.notes.marks {
+            let xx = self.px(ms);
+            if xx >= LEFT && xx < w - 20 {
+                c.block(rect(xx - 4, top - 9, 8, 8), MINT, 3);
+            }
         }
         unsafe {
             SaveDC(dc);
@@ -361,12 +478,24 @@ impl Editor {
             }
             c.block(rect(a + 2, y + 2, n - 4, ROW - 11), base, 6);
             let left = a.max(LEFT);
-            let poster = clip.video && !clip.audio && end - left > 178 && !clip.poster.is_empty();
+            let film = clip.video && self.draw_strip(c, i, y, clip);
+            if film {
+                for k in &clip.keys {
+                    if (clip.start..clip.end).contains(&k.ms) {
+                        let xx = self.px(clip.at + k.ms - clip.start);
+                        if xx >= LEFT && xx < w - 20 {
+                            c.block(rect(xx - 5, y + ROW - 19, 10, 10), GOLD, 5);
+                        }
+                    }
+                }
+            }
+            let poster =
+                !film && clip.video && !clip.audio && end - left > 178 && !clip.poster.is_empty();
             if poster {
                 c.image(rect(left + 10, y + 7, 80, 45), &clip.poster, 96, 54);
             }
             let off = if poster { 101 } else { 13 };
-            if end > left + off + 16 {
+            if !film && end > left + off + 16 {
                 let title = format!("{}    ·    {}", clip.name(), clock(clip.end - clip.start));
                 c.text(
                     rect(
@@ -387,8 +516,16 @@ impl Editor {
                         let pos = clip.start + (xx - a) as u64 * (clip.end - clip.start) / n as u64;
                         let peak = clip.peaks
                             [((pos * len as u64 / clip.duration()) as usize).min(len - 1)];
-                        let v = (i32::from(peak) * i32::from(clip.gain) / 660).min(14);
-                        c.block(rect(xx, y + 40 - v, 2, 2 * v + 1), MINT, 0);
+                        let v = (i32::from(peak) * i32::from(clip.gain) / 660).min(if film {
+                            8
+                        } else {
+                            14
+                        });
+                        c.block(
+                            rect(xx, y + if film { 47 } else { 40 } - v, 2, 2 * v + 1),
+                            MINT,
+                            0,
+                        );
                     }
                 }
                 c.block(
@@ -448,8 +585,20 @@ impl Editor {
             Some(5) => "Guardar una versión nueva del proyecto    ·    Ctrl + S",
             Some(6) => "Reproducir o pausar    ·    Espacio",
             Some(7) => "Revisar almacenamiento y limpiar la caché",
-            Some(8) => "Retroceder un segundo",
-            Some(9) => "Avanzar un segundo",
+            Some(30) => "Intercambiar Medios y Propiedades",
+            Some(31) => "Restaurar la distribución inicial",
+            Some(32) => "Dividir la capa en el cursor, con su audio unido    ·    Ctrl + B",
+            Some(33) => "Separar el audio del vídeo    ·    Ctrl + D",
+            Some(34) => "Eliminar la capa seleccionada y dejar su espacio    ·    Supr",
+            Some(35) => {
+                "Eliminar este intervalo de todas las capas y cerrar el hueco    ·    Mayús + Supr"
+            }
+            Some(36) => "Añadir o quitar una marca    ·    M    ·    [ y ] para navegar",
+            Some(37) => "Subtítulos, frases y cortes desde SRT",
+            Some(38) => "Mostrar un fotograma por miniatura    ·    Proyecto a 30 fps",
+            Some(39) => "Editar fotogramas clave de posición, escala y opacidad",
+            Some(8) => "Fotograma anterior    ·    Flecha izquierda",
+            Some(9) => "Fotograma siguiente    ·    Flecha derecha",
             Some(10) => "Ajustar los bordes de las capas al cursor y a otras capas",
             Some(11 | 12) => "Zoom del montaje    ·    Ctrl + rueda del ratón",
             Some(13) => "Mostrar el montaje completo",

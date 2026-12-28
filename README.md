@@ -98,3 +98,20 @@ El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades
 **Recientes** conserva hasta diez rutas en el archivo local `recent.json` de Estudio. Puedes olvidar la lista sin eliminar el material. **Espacio** calcula las tomas reconocidas en la carpeta actual y limita la caché a 2 048 formas de onda de 2 KiB. Las miniaturas del editor se quedan en memoria.
 
 También hay opciones de codificación H.265 y AV1 por hardware. Si ninguna GPU supera la prueba inicial de ese formato, se vuelve a H.264 por CPU. La disponibilidad depende del equipo, sus controladores y la compilación de FFmpeg.
+
+## Edición por fotogramas
+
+Pulsa el botón de detalle junto al zoom para ver las miniaturas del tramo visible a la cadencia del proyecto, 30 fps. Las flechas avanzan o retroceden un fotograma. Puedes arrastrar el cursor en la regla y usar Mayús para mover un clip en el nivel de detalle máximo.
+
+| Acción | Atajo |
+| --- | --- |
+| Dividir la capa en dos fragmentos con el audio unido | Ctrl+B |
+| Separar el audio en otra capa | Ctrl+D |
+| Quitar la selección sin desplazar otras capas | Supr |
+| Eliminar ese intervalo de todas las capas y cerrar el hueco tras confirmar | Mayús+Supr |
+| Alternar marca y recorrer marcas | M, [ y ] |
+| Añadir o editar un subtítulo local | Ctrl+T |
+
+Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y opacidad entre claves. Las marcas, los subtítulos y las claves forman parte del proyecto. El menú de subtítulos importa y guarda SRT. El MP4 se genera sin subtítulos incrustados. Al cortar una frase se ajustan los tiempos de las capas, las marcas y los subtítulos posteriores. Hay un máximo de doce fragmentos o capas y dieciséis claves por fragmento.
+
+Arrastra los separadores o intercambia los paneles laterales en la barra superior. La distribución se recuerda en el archivo local de Estudio `workspace.json` y se puede restaurar sin modificar el proyecto.
