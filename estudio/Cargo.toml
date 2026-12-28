@@ -6,3 +6,6 @@ publish.workspace = true
 
 [dependencies]
 booki-media = { path = "../media" }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = {version="0.61",features=["Win32_Media_Audio"]}

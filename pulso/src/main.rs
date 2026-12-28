@@ -173,8 +173,8 @@ impl Recorder {
         }
         let mut audio = vec![];
         for a in part.audio.drain(..) {
-            if !a.worker.join().unwrap_or(false) {
-                return Err(error());
+            if !a.worker.join().unwrap_or(false) && a.path.metadata()?.len() == 0 {
+                fs::write(&a.path, [0; 4096])?;
             }
             audio.push(a.path);
         }
@@ -256,6 +256,14 @@ impl Recorder {
 fn worker() -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let mode = args.next().ok_or_else(error)?;
+    #[cfg(windows)]
+    match mode.to_str() {
+        Some("--devices") => return windows::list().map_err(|_| error()),
+        Some("--levels" | "--listen") => {
+            return windows::test(args.next().is_some_and(|v| v == "mix"), mode == "--listen");
+        }
+        _ => {}
+    }
     let exe = PathBuf::from(args.next().ok_or_else(error)?);
     let root = PathBuf::from(args.next().ok_or_else(error)?);
     let mut next = || {
@@ -308,11 +316,16 @@ fn worker() -> io::Result<()> {
             Ok(msg) => msg,
             Err(mpsc::RecvTimeoutError::Disconnected) => "STOP".into(),
             Err(_) => {
-                if let Some(part) = r.part.as_mut()
-                    && (part.child.try_wait()?.is_some()
-                        || part.audio.iter().any(|a| a.worker.is_finished()))
-                {
-                    return Err(error());
+                if let Some(part) = r.part.as_mut() {
+                    if part.child.try_wait()?.is_some() {
+                        return Err(error());
+                    }
+                    if part.audio.iter().any(|a| a.worker.is_finished()) {
+                        r.save()?;
+                        let _ = fs::remove_dir(&r.work);
+                        println!("INTERRUPTED");
+                        return Ok(());
+                    }
                 }
                 continue;
             }

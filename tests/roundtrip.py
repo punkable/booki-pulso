@@ -39,13 +39,19 @@ with tempfile.TemporaryDirectory() as tmp:
     assert len(takes) == 2 and takes[0].name.endswith("001.mp4") and takes[1].name.endswith("002.mp4")
     for take in takes:
         assert streams(take)["width"] == 1920
+    sp.run([exe("estudio"),"--effects",folder],check=True)
     for mode, height, expected in [("vertical","1080",(1080,1920)), ("horizontal","1440",(2560,1440)), ("crop","1080",(1080,1920))]:
         dest = folder / (mode + ".mp4")
         cmd = [exe("estudio"), ffmpeg, takes[0], dest, mode, height, "--from-ms","100","--to-ms","460"]
         if mode == "vertical":
-            cmd += ["--overlay", takes[1]]
+            cmd += ["--overlay", takes[1],"--music",folder / "swoosh.wav"]
         sp.run(cmd,check=True,timeout=60)
         video = streams(dest)
         assert (video["width"],video["height"]) == expected
         assert sp.run(cmd,timeout=10).returncode != 0
+    for transition in ["fade","dissolve","slide"]:
+        dest = folder / (transition + ".mp4")
+        sp.run([exe("estudio"),ffmpeg,takes[0],dest,"horizontal","1080","--next",takes[1],
+                "--duration-ms","200","--transition",transition],check=True,timeout=90)
+        assert streams(dest)["width"] == 1920
     print("verified recording, pause, resume, cut, audio, overlay, trim, aspect ratios and collision protection")
