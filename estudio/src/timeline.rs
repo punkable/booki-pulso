@@ -25,6 +25,8 @@ pub struct Clip {
     pub inset: bool,
     #[serde(skip)]
     pub peaks: Arc<Vec<u8>>,
+    #[serde(skip)]
+    pub poster: Arc<Vec<u8>>,
 }
 #[derive(Clone, Copy, Debug)]
 pub enum Handle {
@@ -48,6 +50,28 @@ impl Clip {
         if !(MIN..=86_400_000).contains(&duration) {
             return Err(invalid());
         }
+        let poster = ffmpeg(exe)?
+            .args(["-nostdin", "-protocol_whitelist", "file", "-i"])
+            .arg(&path)
+            .args([
+                "-frames:v",
+                "1",
+                "-an",
+                "-vf",
+                "scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2",
+                "-pix_fmt",
+                "bgra",
+                "-threads",
+                "1",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ])
+            .stdout(Stdio::piped())
+            .output()?;
+        if !poster.status.success() || poster.stdout.len() != 96 * 54 * 4 {
+            return Err(invalid());
+        }
         Ok(Self {
             path,
             duration,
@@ -61,6 +85,7 @@ impl Clip {
             voice: false,
             inset,
             peaks: Default::default(),
+            poster: poster.stdout.into(),
         })
     }
     fn filters(&self) -> String {
@@ -428,6 +453,7 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
         }
         c.path = source.path.clone();
         c.peaks = source.peaks.clone();
+        c.poster = source.poster.clone();
     }
     Ok((
         Export {
@@ -439,7 +465,7 @@ pub fn load_project(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>)> 
     ))
 }
 
-pub const RATE: u64 = 15;
+pub const RATE: u64 = 24;
 pub struct Preview {
     pub at: u64,
     pub end: u64,
@@ -466,7 +492,7 @@ pub fn still(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<
 fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> io::Result<Preview> {
     let duration = length(clips)
         .saturating_sub(at)
-        .min(if still { 66 } else { 2000 });
+        .min(if still { 41 } else { 2000 });
     if duration == 0 || clips.len() > MAX {
         return Err(invalid());
     }
@@ -509,7 +535,7 @@ fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> i
     ]);
     if audio > 0 {
         cmd.args([
-            "-map", "[out]", "-t", &t, "-ac", "1", "-ar", "48000", "-f", "s16le", "pipe:2",
+            "-map", "[out]", "-t", &t, "-ac", "2", "-ar", "48000", "-f", "s16le", "pipe:2",
         ]);
     }
     let out = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).output()?;
@@ -517,8 +543,8 @@ fn decode(exe: &Path, format: Export, clips: &[Clip], at: u64, still: bool) -> i
     if !out.status.success()
         || out.stdout.is_empty()
         || out.stdout.len() % stride != 0
-        || out.stdout.len() > stride * 31
-        || out.stderr.len() > 192000
+        || out.stdout.len() > stride * 49
+        || out.stderr.len() > 384000
     {
         return Err(invalid());
     }
@@ -549,6 +575,7 @@ mod tests {
             voice: false,
             inset: false,
             peaks: Default::default(),
+            poster: Default::default(),
         };
         v = v.drag(Handle::Left, 600);
         assert_eq!((v.at, v.start, v.finish()), (600, 600, 5000));

@@ -37,40 +37,6 @@ impl Player {
             KillTimer(hwnd, 2);
         }
     }
-    pub fn draw(&self, dc: HDC, width: i32) {
-        let Some(chunk) = &self.current else { return };
-        let (w, h) = (chunk.w as i32, chunk.h as i32);
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: w,
-                biHeight: -h,
-                biPlanes: 1,
-                biBitCount: 32,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dw = 180 * w / h;
-        unsafe {
-            SetStretchBltMode(dc, HALFTONE);
-            StretchDIBits(
-                dc,
-                (width - dw) / 2,
-                90,
-                dw,
-                180,
-                0,
-                0,
-                w,
-                h,
-                chunk.frame(self.pos).as_ptr().cast(),
-                &info,
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            );
-        }
-    }
 }
 impl Editor {
     pub fn seek(&mut self, hwnd: HWND, pos: u64, play: bool) {
@@ -143,7 +109,7 @@ impl Editor {
                 let pcm = &p.current.as_ref().unwrap().pcm;
                 self.status = "Reproduciendo    ·    Espacio para pausar";
                 if !pcm.is_empty() {
-                    p.sound = crate::cues::header((pcm.len() / 2) as u32);
+                    p.sound = crate::cues::pcm_header((pcm.len() / 2) as u32, 2);
                     p.sound.extend_from_slice(pcm);
                     // The allocation is kept alive until PlaySoundW is stopped.
                     if unsafe {

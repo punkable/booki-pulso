@@ -82,10 +82,10 @@ Estudio admite una superposición y una pista de fondo al exportar un clip. Al u
 
 ## Trabajar en la línea de tiempo
 
-Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 15 fps, con audio mono. Al pausar y desplazarte se calcula un solo fotograma. El MP4 del montaje se codifica a 30 fps.
+Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cambia de posición. La vista previa se prepara en memoria a 24 fps, con audio estéreo. Al pausar y desplazarte se calcula un solo fotograma. El MP4 del montaje se codifica a 30 fps.
 
 Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
 
-En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio en PC** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
+En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
 
 Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Esto afecta a la codificación, no a toda la composición.

@@ -79,10 +79,19 @@ fn headers_and_lengths() {
 }
 
 pub fn header(count: u32) -> Vec<u8> {
+    pcm_header(count, 1)
+}
+pub fn pcm_header(count: u32, channels: u32) -> Vec<u8> {
     let mut wav = b"RIFF".to_vec();
     wav.extend((36 + count * 2).to_le_bytes());
     wav.extend(b"WAVEfmt ");
-    for v in [16u32, 0x10001, 48000, 96000, 0x100002] {
+    for v in [
+        16u32,
+        1 + (channels << 16),
+        48000,
+        96000 * channels,
+        0x100000 + 2 * channels,
+    ] {
         wav.extend(v.to_le_bytes())
     }
     wav.extend(b"data");

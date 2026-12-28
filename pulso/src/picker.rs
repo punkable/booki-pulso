@@ -39,6 +39,13 @@ struct Picker {
     scroll: usize,
     selected: Option<usize>,
     done: bool,
+    thumb: isize,
+    hover: Option<usize>,
+    quality: String,
+    sound: String,
+    silent: bool,
+    #[cfg(test)]
+    demo: bool,
 }
 thread_local! {static APP:RefCell<Picker>=RefCell::new(Picker::default());}
 unsafe extern "system" fn collect(hwnd: HWND, _: LPARAM) -> i32 {
@@ -66,138 +73,167 @@ unsafe extern "system" fn collect(hwnd: HWND, _: LPARAM) -> i32 {
     }
     1
 }
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
+#[path = "../../ui/native.rs"]
+mod native;
+use native::*;
+use windows_sys::Win32::Graphics::Dwm::*;
+const START: RECT = rect(610, 432, 190, 44);
+const REFRESH: RECT = rect(276, 90, 36, 34);
+const SCREEN: RECT = rect(358, 110, 416, 234);
+fn thumbnail(hwnd: HWND, p: &mut Picker) {
+    unsafe {
+        if p.thumb != 0 {
+            DwmUnregisterThumbnail(p.thumb);
+            p.thumb = 0;
+        }
+        let Some((target, _)) = p.selected.and_then(|i| p.rows.get(i)) else {
+            return;
+        };
+        let Some((w, h)) = target.size() else { return };
+        if DwmRegisterThumbnail(hwnd, target.id as HWND, &mut p.thumb) < 0 {
+            p.thumb = 0;
+            return;
+        }
+        let scale = (416. / w as f32).min(234. / h as f32);
+        let (width, height) = ((w as f32 * scale) as i32, (h as f32 * scale) as i32);
+        let props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_RECTDESTINATION | DWM_TNP_VISIBLE | DWM_TNP_SOURCECLIENTAREAONLY,
+            rcDestination: rect(566 - width / 2, 227 - height / 2, width, height),
+            fVisible: 1,
+            fSourceClientAreaOnly: 1,
+            ..Default::default()
+        };
+        if DwmUpdateThumbnailProperties(p.thumb, &props) < 0 {
+            DwmUnregisterThumbnail(p.thumb);
+            p.thumb = 0;
+        }
+    }
 }
 fn paint(dc: HDC, p: &Picker) {
+    let c = Canvas(dc);
     unsafe {
-        let block = |x, y, w, h, color| {
-            let r = RECT {
-                left: x,
-                top: y,
-                right: x + w,
-                bottom: y + h,
-            };
-            SetDCBrushColor(dc, color);
-            if w == 640 || w < 12 {
-                FillRect(dc, &r, GetStockObject(DC_BRUSH));
-            } else {
-                let pen = SelectObject(dc, GetStockObject(NULL_PEN));
-                let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-                RoundRect(dc, x, y, x + w, y + h, 16, 16);
-                SelectObject(dc, brush);
-                SelectObject(dc, pen);
-            }
-        };
-        block(0, 0, 640, 504, 0x201e1d);
         SetBkMode(dc, TRANSPARENT as i32);
-        let label = |x, y, w, s: &str, color| {
-            let mut r = RECT {
-                left: x,
-                top: y,
-                right: x + w,
-                bottom: y + 32,
-            };
-            SetTextColor(dc, color);
-            DrawTextW(
-                dc,
-                wide(s).as_ptr(),
-                -1,
-                &mut r,
-                DT_NOPREFIX | DT_END_ELLIPSIS | DT_SINGLELINE | DT_VCENTER,
-            );
-        };
-        let font = CreateFontW(
-            -17,
-            0,
-            0,
-            0,
-            500,
-            0,
-            0,
-            0,
-            1,
-            0,
-            0,
-            5,
-            0,
-            wide("Segoe UI").as_ptr(),
-        );
-        let old = SelectObject(dc, font);
-        let tan = 0x75aadf;
-        DrawIconEx(
-            dc,
-            24,
-            10,
-            LoadIconW(GetModuleHandleW(null()), 1usize as _),
-            40,
-            40,
-            0,
-            null_mut(),
-            DI_NORMAL,
-        );
-        label(75, 16, 540, "Pulso     /     Ventana o juego", tan);
-        label(
-            24,
-            53,
-            580,
-            "Elige una ventana visible. Para juegos, usa el modo sin bordes.",
-            0xfaf9f8,
-        );
-        for (i, (_, s)) in p.rows.iter().enumerate().skip(p.scroll).take(6) {
-            let y = 100 + 49 * (i - p.scroll) as i32;
-            let on = p.selected == Some(i);
-            block(24, y, 592, 44, if on { 0x634638 } else { 0x343231 });
-            if on {
-                block(24, y + 8, 4, 28, tan);
-                label(556, y + 6, 48, "✓", tan)
-            }
-            label(42, y + 6, 500, s, if on { tan } else { 0xfaf9f8 });
-        }
-        if p.rows.is_empty() {
-            label(
-                24,
-                125,
-                590,
-                "No hay ventanas disponibles. Abre o restaura una ventana.",
-                tan,
-            )
-        }
-        label(
-            24,
-            399,
-            592,
-            "El audio del PC, si está activo, incluye las demás aplicaciones.",
-            0xbab3b1,
-        );
-        label(
-            24,
-            450,
-            270,
-            &format!("{} ventanas   ·   Esc para salir", p.rows.len()),
-            0xbab3b1,
-        );
-        block(
-            442,
-            444,
-            174,
-            44,
-            if p.selected.is_some() { tan } else { 0x393636 },
-        );
-        label(
-            502,
-            450,
-            126,
-            "Grabar",
-            if p.selected.is_some() {
-                0x201e1d
-            } else {
-                0xbab3b1
-            },
-        );
-        SelectObject(dc, old);
-        DeleteObject(font);
     }
+    c.block(rect(0, 0, 824, 500), BG, 0);
+    c.logo(25, 19);
+    c.text(rect(66, 14, 90, 40), "Pulso", INK, -22);
+    c.text(rect(135, 14, 150, 40), "Vídeo por Booki", DIM, 14);
+    c.block(rect(641, 19, 159, 32), PANEL, 16);
+    c.block(rect(655, 31, 8, 8), MINT, 4);
+    c.text(rect(674, 19, 120, 32), "Preparar captura", INK, -14);
+    c.block(rect(24, 69, 776, 1), CARD, 0);
+    c.text(rect(24, 86, 237, 39), "Ventana o juego", INK, -19);
+    c.block(REFRESH, if p.hover == Some(6) { LINE } else { PANEL }, 8);
+    c.icon(REFRESH, "\u{e72c}", DIM, 16);
+    for (i, (_, title)) in p.rows.iter().enumerate().skip(p.scroll).take(6) {
+        let n = i - p.scroll;
+        let y = 139 + n as i32 * 44;
+        let on = Some(i) == p.selected;
+        c.block(
+            rect(24, y, 288, 39),
+            if on {
+                0x27303d
+            } else if p.hover == Some(n) {
+                CARD
+            } else {
+                PANEL
+            },
+            8,
+        );
+        c.icon(
+            rect(29, y, 38, 39),
+            "\u{e8a7}",
+            if on { GOLD } else { DIM },
+            16,
+        );
+        c.text(
+            rect(71, y, 204, 39),
+            title,
+            if on { GOLD } else { INK },
+            -14,
+        );
+        if on {
+            c.icon(rect(277, y, 30, 39), "\u{e73e}", GOLD, 14);
+        }
+    }
+    if p.rows.is_empty() {
+        c.text(
+            rect(24, 140, 280, 40),
+            "Abre una ventana y actualiza la lista.",
+            DIM,
+            14,
+        );
+    }
+    if p.rows.len() > 6 {
+        c.block(rect(319, 139, 3, 259), CARD, 1);
+        c.block(
+            rect(
+                319,
+                139 + (p.scroll * 259 / p.rows.len()) as i32,
+                3,
+                (1554 / p.rows.len()) as i32,
+            ),
+            DIM,
+            1,
+        );
+    }
+    c.block(rect(332, 89, 468, 315), PANEL, 14);
+    c.block(SCREEN, 0x100e0c, 0);
+    if p.thumb == 0 {
+        c.icon(rect(540, 183, 52, 44), "\u{e7f4}", LILAC, 29);
+        c.center(
+            rect(362, 232, 408, 26),
+            if p.selected.is_some() {
+                "Vista previa no disponible"
+            } else {
+                "Selecciona una ventana para verla aquí"
+            },
+            DIM,
+            15,
+        );
+    }
+    #[cfg(test)]
+    if p.demo {
+        c.image(SCREEN, &landscape(416, 234), 416, 234);
+    }
+    let name = p
+        .selected
+        .and_then(|i| p.rows.get(i))
+        .map_or("Sin selección", |r| &r.1);
+    c.text(rect(357, 353, 239, 38), name, INK, -15);
+    c.center(rect(592, 354, 182, 36), &p.quality, GOLD, -14);
+    c.icon(
+        rect(22, 428, 22, 25),
+        if p.silent { "\u{e74f}" } else { "\u{e767}" },
+        GOLD,
+        16,
+    );
+    c.text(rect(54, 426, 510, 28), &p.sound, INK, -14);
+    c.text(
+        rect(54, 455, 531, 23),
+        "Para juegos, usa el modo sin bordes. Esc para salir.",
+        DIM,
+        13,
+    );
+    let active = p.selected.is_some();
+    c.block(
+        START,
+        if !active {
+            CARD
+        } else if p.hover == Some(7) {
+            0xa4d7ff
+        } else {
+            GOLD
+        },
+        11,
+    );
+    c.block(rect(640, 447, 14, 14), if active { BG } else { DIM }, 7);
+    c.text(
+        rect(666, 432, 126, 44),
+        "Iniciar captura",
+        if active { BG } else { DIM },
+        -15,
+    );
 }
 unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     unsafe {
@@ -212,20 +248,64 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                 DestroyWindow(hwnd);
             }
             WM_DESTROY => {
+                APP.with(|state| {
+                    let mut p = state.borrow_mut();
+                    if p.thumb != 0 {
+                        DwmUnregisterThumbnail(p.thumb);
+                        p.thumb = 0;
+                    }
+                });
                 PostQuitMessage(0);
+            }
+            WM_MOUSEMOVE => {
+                let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+                let hover = if inside(REFRESH, x, y) {
+                    Some(6)
+                } else if inside(START, x, y) {
+                    Some(7)
+                } else if inside(rect(24, 139, 288, 264), x, y) {
+                    Some(((y - 139) / 44) as usize)
+                } else {
+                    None
+                };
+                APP.with(|state| {
+                    let mut p = state.borrow_mut();
+                    if p.hover != hover {
+                        p.hover = hover;
+                        InvalidateRect(hwnd, null(), 0);
+                    }
+                });
             }
             WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_KEYDOWN => {
                 let (x, y) = (l as i16 as i32, (l >> 16) as i16 as i32);
+                if (msg == WM_LBUTTONDOWN && inside(REFRESH, x, y))
+                    || (msg == WM_KEYDOWN && w == 116)
+                {
+                    APP.with(|state| {
+                        let mut p = state.borrow_mut();
+                        p.rows.clear();
+                        p.selected = None;
+                        p.scroll = 0;
+                        thumbnail(hwnd, &mut p);
+                    });
+                    EnumWindows(Some(collect), 0);
+                    InvalidateRect(hwnd, null(), 0);
+                    return 0;
+                }
                 let close = APP.with(|p| {
                     let mut p = p.borrow_mut();
+                    let before = p.selected;
                     if msg == WM_MOUSEWHEEL {
                         p.scroll = p
                             .scroll
                             .saturating_add_signed(if (w >> 16) as i16 > 0 { -1 } else { 1 })
                             .min(p.rows.len().saturating_sub(6))
                     }
-                    if msg == WM_LBUTTONDOWN && (24..616).contains(&x) && (100..394).contains(&y) {
-                        let i = p.scroll + ((y - 100) / 49) as usize;
+                    if msg == WM_LBUTTONDOWN
+                        && inside(rect(24, 139, 288, 264), x, y)
+                        && (y - 139) % 44 < 39
+                    {
+                        let i = p.scroll + ((y - 139) / 44) as usize;
                         p.selected = (i < p.rows.len()).then_some(i)
                     }
                     if msg == WM_KEYDOWN && matches!(w, 38 | 40) && !p.rows.is_empty() {
@@ -236,10 +316,11 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
                         p.selected = Some(i);
                         p.scroll = p.scroll.min(i).max(i.saturating_sub(5));
                     }
+                    if before != p.selected {
+                        thumbnail(hwnd, &mut p);
+                    }
                     p.done = p.selected.is_some()
-                        && ((msg == WM_LBUTTONDOWN
-                            && (442..616).contains(&x)
-                            && (444..488).contains(&y))
+                        && ((msg == WM_LBUTTONDOWN && inside(START, x, y))
                             || (msg == WM_KEYDOWN && w == 13));
                     p.done || (msg == WM_KEYDOWN && w == 27)
                 });
@@ -254,8 +335,19 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) 
         0
     }
 }
-pub fn choose() -> io::Result<Option<Target>> {
+pub fn choose(fps: &str, height: &str, sound: &str) -> io::Result<Option<Target>> {
     unsafe {
+        APP.with(|v| {
+            let mut p = v.borrow_mut();
+            p.quality = format!("{height}p    /    {fps} fps");
+            p.silent = sound == "silent";
+            p.sound = match sound {
+                "silent" => "Sin audio",
+                "mix" => "Todo el audio del PC y micrófono",
+                _ => "Todo el audio del PC, incluidas las demás aplicaciones",
+            }
+            .into();
+        });
         EnumWindows(Some(collect), 0);
         let instance = GetModuleHandleW(null());
         let name = wide("Pulso");
@@ -269,8 +361,8 @@ pub fn choose() -> io::Result<Option<Target>> {
         };
         let style = WS_CAPTION | WS_SYSMENU | WS_VISIBLE;
         let mut r = RECT {
-            right: 640,
-            bottom: 504,
+            right: 824,
+            bottom: 500,
             ..Default::default()
         };
         AdjustWindowRect(&mut r, style, 0);
@@ -310,6 +402,8 @@ pub fn choose() -> io::Result<Option<Target>> {
 }
 
 #[cfg(test)]
+include!("../../tests/scenery.rs");
+#[cfg(test)]
 mod pictures {
     use super::*;
     include!("../../tests/snapshot.rs");
@@ -318,16 +412,19 @@ mod pictures {
     fn preview_picker() {
         let picker = Picker {
             rows: [
-                "Carreras   ·   Circuito urbano",
+                "Carreras · Ruta del sol",
                 "Editor de vídeo",
                 "Demostración de producto",
             ]
             .map(|s| (Target::default(), s.to_string()))
             .into(),
             selected: Some(0),
+            quality: "1440p    /    60 fps".into(),
+            sound: "Todo el audio del PC y micrófono".into(),
+            demo: true,
             ..Default::default()
         };
-        screenshot("pulso.png", 640, 504, |dc| paint(dc, &picker));
+        screenshot("pulso.png", 824, 500, |dc| paint(dc, &picker));
     }
 }
 

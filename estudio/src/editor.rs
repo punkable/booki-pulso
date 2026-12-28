@@ -23,59 +23,22 @@ use windows_sys::Win32::{
         WindowsAndMessaging::*,
     },
 };
-const LEFT: i32 = 106;
+const LEFT: i32 = 142;
 mod player;
 use booki_estudio::{
     storage,
     timeline::{length, load_project, save_project},
 };
-const TOP: i32 = 310;
-const ROW: i32 = 96;
-const TAN: u32 = 0x75aadf;
-const WHITE: u32 = 0xfaf9f8;
-const MUTED: u32 = 0xbab3b1;
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain([0]).collect()
-}
-fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
-    RECT {
-        left: x,
-        top: y,
-        right: x + w,
-        bottom: y + h,
-    }
-}
-fn text(dc: HDC, s: &str, mut r: RECT, color: u32) {
-    let raw = wide(s);
-    unsafe {
-        SetTextColor(dc, color);
-        DrawTextW(
-            dc,
-            raw.as_ptr(),
-            -1,
-            &mut r,
-            DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
-    }
-}
-fn rounded(dc: HDC, r: RECT, color: u32) {
-    unsafe {
-        let pen = SelectObject(dc, GetStockObject(NULL_PEN));
-        let brush = SelectObject(dc, GetStockObject(DC_BRUSH));
-        SetDCBrushColor(dc, color);
-        RoundRect(dc, r.left, r.top, r.right, r.bottom, 14, 14);
-        SelectObject(dc, brush);
-        SelectObject(dc, pen);
-    }
-}
-fn fill(dc: HDC, r: RECT, color: u32) {
-    unsafe {
-        let brush = GetStockObject(DC_BRUSH);
-        SetDCBrushColor(dc, color);
-        FillRect(dc, &r, brush);
-    }
-}
+const ROW: i32 = 66;
+#[path = "../../ui/native.rs"]
+mod native;
+use native::*;
+mod view;
 fn choose(hwnd: HWND, save: bool, project: bool) -> Option<PathBuf> {
+    choose_at(hwnd, save, project, None)
+}
+fn choose_at(hwnd: HWND, save: bool, project: bool, folder: Option<PathBuf>) -> Option<PathBuf> {
+    let initial = folder.map(|d| wide(&d.to_string_lossy()));
     let mut path = [0u16; 32768];
     let filter = wide(if project {
         "Proyecto de Estudio\0*.pulso\0"
@@ -88,6 +51,7 @@ fn choose(hwnd: HWND, save: bool, project: bool) -> Option<PathBuf> {
     let mut dialog = OPENFILENAMEW {
         lStructSize: size_of::<OPENFILENAMEW>() as u32,
         hwndOwner: hwnd,
+        lpstrInitialDir: initial.as_ref().map_or(null(), |d| d.as_ptr()),
         lpstrFilter: filter.as_ptr(),
         lpstrFile: path.as_mut_ptr(),
         nMaxFile: path.len() as u32,
@@ -142,6 +106,11 @@ struct Editor {
     status: &'static str,
     selected: usize,
     span: u64,
+    zoom: u64,
+    snap: bool,
+    divider: i32,
+    resizing: bool,
+    hover: Option<usize>,
     width: i32,
     height: i32,
     dirty: bool,
@@ -161,6 +130,23 @@ impl Editor {
         }
         self.pending_save = false;
         true
+    }
+    fn replace_project(&mut self, hwnd: HWND, path: PathBuf) {
+        if self.dirty
+            && unsafe {
+                MessageBoxW(
+                    hwnd,
+                    wide("¿Reemplazar el montaje sin guardar una copia manual?").as_ptr(),
+                    wide("Estudio").as_ptr(),
+                    MB_YESNO | MB_DEFBUTTON2,
+                )
+            } != IDYES
+        {
+            return;
+        }
+        if self.autosave() {
+            self.load(hwnd, path);
+        }
     }
     fn load(&mut self, hwnd: HWND, path: PathBuf) {
         let exe = self.exe.clone();
@@ -210,7 +196,7 @@ impl Editor {
                 self.scroll = self
                     .clips
                     .len()
-                    .saturating_sub(((self.height - TOP) / ROW).max(1) as usize);
+                    .saturating_sub(((self.height - self.top() - 30) / ROW).max(1) as usize);
                 self.fit();
                 self.seek(hwnd, self.player.pos, false);
                 self.status =
@@ -264,27 +250,69 @@ impl Editor {
         if self.job.is_some() || self.drag.is_some() {
             return;
         }
+        if id >= 100 {
+            self.selected = id - 100;
+            return;
+        }
+        match id {
+            10 => {
+                self.snap = !self.snap;
+                self.status = if self.snap {
+                    "Imán activo. Los bordes se ajustan al cursor y a otras capas."
+                } else {
+                    "Movimiento libre"
+                };
+                return;
+            }
+            11..=13 => {
+                self.zoom = match id {
+                    11 => (self.zoom / 2).max(1),
+                    12 => (self.zoom * 2).min(16),
+                    _ => 1,
+                };
+                return;
+            }
+            _ => {}
+        }
         let playing = self.player.playing;
         self.player.pause(hwnd);
         match id {
+            8 | 9 => {
+                let pos = if id == 8 {
+                    self.player.pos.saturating_sub(1000)
+                } else {
+                    self.player.pos + 1000
+                };
+                self.seek(hwnd, pos, false);
+            }
+            15 => {
+                if let Some(folder) = storage::root()
+                    .map(|d| d.join("recovery"))
+                    .filter(|d| d.is_dir())
+                {
+                    if let Some(path) = choose_at(hwnd, false, true, Some(folder)) {
+                        self.replace_project(hwnd, path);
+                    }
+                } else {
+                    self.status = "Todavía no hay autoguardados locales."
+                }
+            }
+            20..=24 if self.selected < self.clips.len() => {
+                self.checkpoint();
+                let c = &mut self.clips[self.selected];
+                match id {
+                    20 => c.gain = c.gain.saturating_sub(5),
+                    21 => c.gain = (c.gain + 5).min(200),
+                    22 => c.denoise = !c.denoise,
+                    23 => c.voice = !c.voice,
+                    _ => c.inset = !c.inset,
+                }
+                self.seek(hwnd, self.player.pos, false);
+            }
+            25 if self.selected < self.clips.len() => self.menu(hwnd, self.selected),
             4 => {
                 if let Some(path) = choose(hwnd, false, true) {
-                    if self.dirty
-                        && unsafe {
-                            MessageBoxW(
-                                hwnd,
-                                wide("¿Reemplazar el montaje actual sin guardar una copia manual?")
-                                    .as_ptr(),
-                                wide("Estudio").as_ptr(),
-                                MB_YESNO | MB_DEFBUTTON2,
-                            )
-                        } != IDYES
-                    {
-                        return;
-                    }
-                    if self.autosave() {
-                        self.load(hwnd, path);
-                    }
+                    self.replace_project(hwnd, path);
                 }
             }
             5 if !self.clips.is_empty() => {
@@ -364,36 +392,52 @@ impl Editor {
         }
     }
     fn scale(&self) -> f64 {
-        f64::from((self.width - LEFT - 24).max(1)) / self.span as f64
+        f64::from((self.width - LEFT - 24).max(1)) * self.zoom as f64 / self.span as f64
+    }
+    fn origin(&self) -> u64 {
+        let visible = self.span / self.zoom;
+        self.player
+            .pos
+            .saturating_sub(visible / 2)
+            .min(self.span - visible)
+    }
+    fn px(&self, time: u64) -> i32 {
+        LEFT + ((time as f64 - self.origin() as f64) * self.scale()).round() as i32
     }
     fn bounds(&self, c: &Clip) -> (i32, i32) {
-        let px = |ms: u64| LEFT + (ms as f64 * self.scale()).round() as i32;
+        let px = |ms| self.px(ms);
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
         if self.job.is_some() || self.drag.is_some() {
             return;
         }
-        if (14..50).contains(&y) && (18..898).contains(&x) && !right {
-            self.action(hwnd, [0, 4, 5, 1, 2, 7, 3][((x - 18) / 126) as usize]);
+        let top = self.top();
+        if !right {
+            if let Some(id) = self.hit(x, y) {
+                self.action(hwnd, id);
+                return;
+            }
+            if (top - 85..top - 79).contains(&y) {
+                self.resizing = true;
+                unsafe {
+                    SetCapture(hwnd);
+                }
+                return;
+            }
+            if (top - 34..top).contains(&y) && x >= LEFT {
+                self.seek(
+                    hwnd,
+                    self.origin() + ((x - LEFT) as f64 / self.scale()) as u64,
+                    self.player.playing,
+                );
+                return;
+            }
+        }
+        if y < top || y >= self.height - 30 {
             return;
         }
-        if (155..201).contains(&y) && (22..166).contains(&x) && !right {
-            self.action(hwnd, 6);
-            return;
-        }
-        if (TOP - 34..TOP).contains(&y) && x >= LEFT && !right {
-            self.seek(
-                hwnd,
-                ((x - LEFT) as f64 / self.scale()) as u64,
-                self.player.playing,
-            );
-            return;
-        }
-        if y < TOP {
-            return;
-        }
-        let i = self.scroll + ((y - TOP) / ROW) as usize;
+        let i = self.scroll + ((y - top) / ROW) as usize;
         let Some(c) = self.clips.get(i) else {
             return;
         };
@@ -404,14 +448,14 @@ impl Editor {
             self.menu(hwnd, i);
             return;
         }
-        if x < a || x > b {
+        if x < LEFT || x < a || x > b {
             return;
         }
         let handle = if x - a < 7 {
             Handle::Left
         } else if b - x < 7 {
             Handle::Right
-        } else if c.audio && (y - TOP) % ROW >= 40 {
+        } else if c.audio && (y - top) % ROW >= 25 {
             Handle::Volume
         } else {
             Handle::Move
@@ -435,7 +479,34 @@ impl Editor {
             } else {
                 (f64::from(x - d.x) / d.px_ms).round() as i64
             };
-            self.clips[d.index] = d.clip.drag(d.handle, delta);
+            let mut next = d.clip.drag(d.handle, delta);
+            if self.snap && !matches!(d.handle, Handle::Volume) {
+                let mut best = 7. / d.px_ms;
+                let mut correction = 0;
+                let edges = [next.at, next.finish()];
+                let handles = match d.handle {
+                    Handle::Move => &edges[..],
+                    Handle::Left => &edges[..1],
+                    _ => &edges[1..],
+                };
+                for mark in [0, self.player.pos].into_iter().chain(
+                    self.clips
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| *i != d.index)
+                        .flat_map(|(_, c)| [c.at, c.finish()]),
+                ) {
+                    for edge in handles {
+                        let distance = mark.abs_diff(*edge) as f64;
+                        if distance < best {
+                            best = distance;
+                            correction = mark as i64 - *edge as i64;
+                        }
+                    }
+                }
+                next = next.drag(d.handle, correction);
+            }
+            self.clips[d.index] = next;
         }
     }
     fn up(&mut self, hwnd: HWND) {
@@ -539,190 +610,6 @@ impl Editor {
         self.fit();
         self.seek(hwnd, self.player.pos, false);
     }
-    fn draw(&self, dc: HDC) {
-        fill(dc, rect(0, 0, self.width, self.height), 0x201e1d);
-        for (i, s) in [
-            "+ Añadir vídeo",
-            "Abrir proyecto",
-            "Guardar como",
-            "Deshacer",
-            "Rehacer",
-            "Espacio en PC",
-            "Exportar MP4",
-        ]
-        .iter()
-        .enumerate()
-        {
-            let x = 18 + i as i32 * 126;
-            rounded(
-                dc,
-                rect(x, 14, 116, 36),
-                if i == 6 { TAN } else { 0x393636 },
-            );
-            text(
-                dc,
-                s,
-                rect(x + 10, 14, 100, 36),
-                if i == 6 { 0x201e1d } else { WHITE },
-            );
-        }
-        fill(dc, rect(0, 92, self.width, self.height - 92), 0x171616);
-        let (w, h) = self.format.size();
-        text(
-            dc,
-            &format!("Salida     ·     {w} × {h}"),
-            rect(self.width - 225, 128, 215, 32),
-            TAN,
-        );
-        text(dc, self.status, rect(18, 55, self.width - 36, 30), MUTED);
-
-        rounded(dc, rect(22, 155, 144, 46), TAN);
-        text(
-            dc,
-            if self.player.playing {
-                "Pausar"
-            } else {
-                "Reproducir"
-            },
-            rect(42, 155, 120, 46),
-            0x201e1d,
-        );
-        unsafe {
-            DrawIconEx(
-                dc,
-                22,
-                108,
-                LoadIconW(GetModuleHandleW(null()), 1usize as _),
-                36,
-                36,
-                0,
-                null_mut(),
-                DI_NORMAL,
-            );
-        }
-        text(dc, "Pulso    /    Estudio", rect(69, 111, 210, 32), TAN);
-        let clock = |t: u64| format!("{:02}:{:02}.{:01}", t / 60000, t / 1000 % 60, t / 100 % 10);
-        text(
-            dc,
-            &format!(
-                "{}   /   {}",
-                clock(self.player.pos),
-                clock(length(&self.clips))
-            ),
-            rect(22, 209, 240, 30),
-            WHITE,
-        );
-        text(
-            dc,
-            &if self.auto == 0 {
-                "Autoguardado apagado".into()
-            } else {
-                format!("Autoguardado   ·   {} s", self.auto)
-            },
-            rect(self.width - 225, 168, 220, 30),
-            MUTED,
-        );
-        text(
-            dc,
-            if self.dirty {
-                "Cambios sin guardar"
-            } else {
-                "Proyecto local"
-            },
-            rect(self.width - 225, 203, 220, 30),
-            if self.dirty { TAN } else { MUTED },
-        );
-        fill(dc, rect(self.width / 2 - 160, 90, 320, 180), 0x101010);
-        self.player.draw(dc, self.width);
-        let ticks = ((self.width - LEFT) / 96).clamp(1, 14);
-        for i in 0..ticks {
-            let t = self.span * i as u64 / ticks as u64;
-            let x = LEFT + (self.scale() * t as f64) as i32;
-            fill(dc, rect(x, TOP - 11, 1, self.height - TOP + 11), 0x353130);
-            text(
-                dc,
-                &format!("{:02}:{:02}.{:01}", t / 60000, t / 1000 % 60, t / 100 % 10),
-                rect(x, TOP - 34, 88, 24),
-                MUTED,
-            );
-        }
-        if self.clips.is_empty() {
-            text(
-                dc,
-                "Añade un vídeo para comenzar. El segundo aparece sobre el primero.",
-                rect(LEFT, TOP + 20, self.width - LEFT - 20, 40),
-                WHITE,
-            );
-        }
-        for (i, c) in self.clips.iter().enumerate().skip(self.scroll) {
-            let y = TOP + ROW * (i - self.scroll) as i32;
-            if y >= self.height {
-                break;
-            }
-            let (a, b) = self.bounds(c);
-            let width = b - a;
-            let color = if i == self.selected { TAN } else { MUTED };
-            let kind = if c.video { "Vídeo" } else { "Audio" };
-            text(
-                dc,
-                &format!("{}  {}", i + 1, kind),
-                rect(14, y, 90, 32),
-                color,
-            );
-            if c.audio {
-                text(
-                    dc,
-                    &format!("{} %", c.gain),
-                    rect(22, y + 44, 74, 32),
-                    color,
-                );
-            }
-            fill(
-                dc,
-                rect(a, y, width, 84),
-                if c.video { 0x634638 } else { 0x453528 },
-            );
-            let mut title = format!(
-                "{}    ·    {:.2} s → {:.2} s",
-                c.name(),
-                c.start as f64 / 1000.,
-                c.end as f64 / 1000.
-            );
-            if c.video && c.inset {
-                title.push_str("   /   Superposición");
-            }
-            if c.denoise {
-                title.push_str("   /   Ruido −");
-            }
-            if c.voice {
-                title.push_str("   /   Voz +");
-            }
-            if width > 22 {
-                text(dc, &title, rect(a + 10, y + 2, width - 20, 36), WHITE);
-            }
-            if c.audio {
-                fill(dc, rect(a, y + 39, width, 45), 0x45392a);
-                if !c.peaks.is_empty() {
-                    let len = c.peaks.len() as u64;
-                    for x in (a..b.min(self.width)).step_by(3) {
-                        let pos = c.start + (x - a) as u64 * (c.end - c.start) / width as u64;
-                        let peak = c.peaks[((pos * len / c.duration()).min(len - 1)) as usize];
-                        let v = (i32::from(peak) * i32::from(c.gain) / 560).min(20);
-                        fill(dc, rect(x, y + 61 - v, 2, v * 2 + 1), 0xbcc682);
-                    }
-                }
-                fill(dc, rect(a, y + 81 - i32::from(c.gain) / 5, width, 2), TAN);
-            }
-            for x in [a, b - 5] {
-                fill(dc, rect(x, y, 5, 84), color);
-            }
-        }
-        if !self.clips.is_empty() {
-            let x = LEFT + (self.scale() * self.player.pos as f64) as i32;
-            fill(dc, rect(x, TOP - 9, 2, self.height - TOP + 9), WHITE);
-            fill(dc, rect(x - 4, TOP - 10, 10, 6), WHITE);
-        }
-    }
     fn paint(&mut self, hwnd: HWND) {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
@@ -734,28 +621,9 @@ impl Editor {
             let dc = CreateCompatibleDC(window);
             let bitmap = CreateCompatibleBitmap(window, r.right, r.bottom);
             let old = SelectObject(dc, bitmap);
-            let font = CreateFontW(
-                -15,
-                0,
-                0,
-                0,
-                500,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET.into(),
-                0,
-                0,
-                CLEARTYPE_QUALITY.into(),
-                0,
-                wide("Segoe UI").as_ptr(),
-            );
-            let prev = SelectObject(dc, font);
             SetBkMode(dc, TRANSPARENT as i32);
             self.draw(dc);
             BitBlt(window, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
-            SelectObject(dc, prev);
-            DeleteObject(font);
             SelectObject(dc, old);
             DeleteObject(bitmap);
             DeleteDC(dc);
@@ -791,7 +659,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
     match msg {
         WM_GETMINMAXINFO if l != 0 => {
             unsafe {
-                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 930, y: 490 };
+                (*(l as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 970, y: 635 };
             }
             return true;
         }
@@ -802,8 +670,30 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         }
         WM_SIZE => {}
         WM_LBUTTONDOWN | WM_RBUTTONUP => ui.down(hwnd, x, y, msg == WM_RBUTTONUP),
+        WM_MOUSEMOVE if ui.resizing => {
+            ui.divider = (y + 82).clamp(370, (ui.height - 108).max(370)) - ui.height * 3 / 5;
+        }
+        WM_MOUSEMOVE if ui.drag.is_none() => {
+            let next = ui.hit(x, y);
+            if (ui.top() - 85..ui.top() - 79).contains(&y) {
+                unsafe {
+                    SetCursor(LoadCursorW(null_mut(), IDC_SIZENS));
+                }
+            }
+            if ui.hover == next {
+                return true;
+            }
+            ui.hover = next;
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED if ui.resizing => {
+            ui.resizing = false;
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         WM_MOUSEMOVE if ui.drag.is_some() => ui.moved(x, y),
         WM_LBUTTONUP | WM_CAPTURECHANGED => ui.up(hwnd),
+        WM_MOUSEWHEEL if w & 8 != 0 => ui.action(hwnd, if (w >> 16) as i16 > 0 { 12 } else { 11 }),
         WM_MOUSEWHEEL if ui.drag.is_none() => {
             ui.scroll = if (w >> 16) as i16 > 0 {
                 ui.scroll.saturating_sub(1)
@@ -863,6 +753,11 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         width: 1000,
         height: 640,
         span: 10000,
+        zoom: 1,
+        snap: true,
+        divider: 0,
+        resizing: false,
+        hover: None,
         dirty: false,
         pending_save: false,
         player: Default::default(),
@@ -901,8 +796,8 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
             WS_OVERLAPPEDWINDOW | WS_VISIBLE,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            1080,
-            680,
+            1280,
+            820,
             null_mut(),
             null_mut(),
             instance,
@@ -941,6 +836,7 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
 mod pictures {
     use super::*;
     include!("../../tests/snapshot.rs");
+    include!("../../tests/scenery.rs");
     #[test]
     #[ignore = "needs Windows and FFmpeg"]
     fn preview_editor() {
@@ -951,20 +847,34 @@ mod pictures {
             .find(|p| p.is_file())
             .unwrap();
         let dir = booki_media::folder(&std::env::temp_dir(), "montaje").unwrap();
-        let video = dir.join("Circuito.mp4");
+        let video = dir.join("Ruta del sol.mp4");
+        let raw = dir.join("frame.bgra");
+        std::fs::write(&raw, landscape(640, 360)).unwrap();
         assert!(
             std::process::Command::new(&exe)
                 .args([
                     "-v",
                     "error",
+                    "-stream_loop",
+                    "-1",
                     "-f",
-                    "lavfi",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "bgra",
+                    "-s",
+                    "640x360",
+                    "-r",
+                    "30",
                     "-i",
-                    "testsrc2=size=640x360:duration=8:rate=30",
+                    raw.to_str().unwrap(),
                     "-f",
                     "lavfi",
                     "-i",
                     "sine=duration=8:frequency=440",
+                    "-vf",
+                    "scale=704:396,crop=640:360:30+28*sin(t):18,format=yuv420p",
+                    "-t",
+                    "8",
                     "-af",
                     "volume=5*abs(sin(t*5)):eval=frame",
                     "-c:a",
@@ -986,6 +896,7 @@ mod pictures {
         sound.denoise = true;
         let mut inset = base.drag(Handle::Right, -3800).drag(Handle::Move, 1200);
         inset.inset = true;
+        inset.at = 3600;
         let mut ui = new_editor(
             exe,
             Export {
@@ -997,8 +908,8 @@ mod pictures {
         ui.clips = vec![base, sound, inset];
         ui.selected = 1;
         ui.fit();
-        ui.width = 1080;
-        ui.height = 640;
+        ui.width = 1280;
+        ui.height = 800;
         ui.player.pos = 2600;
         ui.player.current = Some(preview(&ui.exe, ui.format, &ui.clips, 2600).unwrap());
         ui.status = "Pausa    ·    Espacio para reproducir";
@@ -1021,7 +932,7 @@ mod pictures {
             )
         };
         assert!(!hwnd.is_null());
-        ui.down(hwnd, LEFT, TOP - 20, false);
+        ui.down(hwnd, LEFT, ui.top() - 20, false);
         ui.action(hwnd, 6);
         let start = std::time::Instant::now();
         while ui.player.pos < 2200 {

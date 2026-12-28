@@ -326,7 +326,7 @@ fn worker() -> io::Result<()> {
     };
     #[cfg(windows)]
     let target = if mode == "--window" {
-        match picker::choose()? {
+        match picker::choose(&fps, &height, &sound)? {
             Some(choice) => Some(choice),
             None => {
                 println!("CANCELLED");
