@@ -128,10 +128,7 @@ impl Editor {
             return false;
         };
         let (a, b) = self.bounds(clip);
-        unsafe {
-            SaveDC(c.0);
-            IntersectClipRect(c.0, a + 5, y + 3, b - 5, y + ROW - 11);
-        }
+        c.clip(rect(a + 5, y + 3, b - a - 10, ROW - 14));
         for (j, pixels) in strip
             .frames
             .as_chunks::<{ 96 * 54 * 4 }>()
@@ -150,9 +147,7 @@ impl Editor {
             let dw = width.min(h * 16 / 9);
             c.image(rect(x + (width - dw) / 2, y + 5, dw, h), pixels, 96, 54);
         }
-        unsafe {
-            RestoreDC(c.0, -1);
-        }
+        c.unclip();
         true
     }
 }

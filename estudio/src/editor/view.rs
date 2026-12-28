@@ -212,8 +212,7 @@ impl Editor {
             .find(|b| inside(b.area, x, y))
             .map(|b| b.id)
     }
-    pub fn draw(&self, dc: HDC) {
-        let c = Canvas(dc);
+    pub fn draw(&self, c: Canvas) {
         let (w, h, top) = (self.width, self.height, self.top());
         let b = top - 80;
         let (m, x, d) = self.columns();
@@ -595,10 +594,7 @@ impl Editor {
                 c.block(rect(xx - 4, top - 9, 8, 8), MINT, 3);
             }
         }
-        unsafe {
-            SaveDC(dc);
-            IntersectClipRect(dc, LEFT, top, w - 19, h - 30);
-        }
+        c.clip(rect(LEFT, top, w - 19 - LEFT, h - 30 - top));
         for (i, clip) in self.clips.iter().enumerate() {
             let row = clip.track.unwrap_or(0) as usize;
             if row < self.scroll {
@@ -698,9 +694,7 @@ impl Editor {
                 }
             }
         }
-        unsafe {
-            RestoreDC(dc, -1);
-        }
+        c.unclip();
         for (i, clip) in self.clips.iter().enumerate() {
             let row = clip.track.unwrap_or(0) as usize;
             if row < self.scroll {

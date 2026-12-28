@@ -1,25 +1,20 @@
-// Windows message-loop smoke test. Only the app's own memory bitmap may be
-// copied. Never read from the display, a window DC or an external process.
+// Read the editor swap chain before Present. No desktop access.
 use super::*;
 use std::{
     cell::Cell,
     time::{Duration, Instant},
 };
-thread_local! { static DEST: Cell<HDC> = const { Cell::new(null_mut()) }; }
-
-pub(super) fn painted(dc: HDC, width: i32, height: i32) {
-    let dest = DEST.get();
-    if !dest.is_null() {
-        unsafe {
-            if GetObjectType(dc) == OBJ_MEMDC as u32
-                && BitBlt(dest, 0, 0, width, height, dc, 0, 0, SRCCOPY) != 0
-            {
-                DEST.set(null_mut());
-            }
-        }
-    }
+thread_local! {
+    static CAPTURE:Cell<bool>=const{Cell::new(false)};
+    static FRAME:RefCell<Option<Vec<u8>>>=const{RefCell::new(None)};
 }
-
+pub fn requested() -> bool {
+    CAPTURE.get()
+}
+pub fn painted(bytes: Vec<u8>) {
+    FRAME.with(|slot| *slot.borrow_mut() = Some(bytes));
+    CAPTURE.set(false);
+}
 fn check(f: impl FnOnce(&Editor) -> bool) -> bool {
     APP.with(|state| f(state.borrow().as_ref().unwrap()))
 }
@@ -92,12 +87,13 @@ pub(super) fn run(mut ui: Editor) {
         let (w, h) = (r.right, r.bottom);
         let top = h * 3 / 5;
         let take = |file| {
-            super::pictures::screenshot(file, w, h, |dc| {
-                DEST.set(dc);
-                InvalidateRect(hwnd, null(), 0);
-                UpdateWindow(hwnd);
-                assert!(DEST.replace(null_mut()).is_null());
-            });
+            CAPTURE.set(true);
+            InvalidateRect(hwnd, null(), 0);
+            UpdateWindow(hwnd);
+            let frame = FRAME
+                .with(|cell| cell.borrow_mut().take())
+                .expect("Direct2D frame");
+            super::pictures::png(file, w, h, &frame);
         };
         pump_until(|ui| ui.film.strips.len() >= 2);
         click(hwnd, w / 2, top - 110);

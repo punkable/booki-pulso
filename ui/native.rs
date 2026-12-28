@@ -181,7 +181,9 @@ impl Canvas {
         self.label(r, s, c, size, DT_CENTER)
     }
     pub fn icon(self, r: RECT, s: &str, c: u32, size: i32) {
-        if !vectors::icon(self.0, r, s, Look::current().color(c), size) {
+        if !vectors::icon(r, s, size, |points, width| {
+            polish::stroke(self.0, points, Look::current().color(c), width)
+        }) {
             self.center(r, s, c, 100 + size)
         }
     }
@@ -296,38 +298,5 @@ pub fn buffered(window: HDC, w: i32, h: i32, draw: impl FnOnce(HDC)) {
     })
 }
 
-/// A short, interruptible hover transition. Never keep an idle paint timer.
-#[derive(Default)]
-pub struct Fade(Option<std::time::Instant>);
-impl Fade {
-    pub fn start(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
-        let mut enabled = 0i32;
-        unsafe {
-            SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
-            if Look::current().animate && enabled != 0 && SetTimer(hwnd, 6, 16, None) != 0 {
-                self.0 = Some(std::time::Instant::now());
-            }
-        }
-    }
-    pub fn tick(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
-        if self.0.is_none_or(|t| t.elapsed().as_millis() >= 120) {
-            self.0 = None;
-            unsafe {
-                KillTimer(hwnd, 6);
-            }
-        }
-    }
-    pub fn tint(&self, base: u32, target: u32) -> u32 {
-        let Some(start) = self.0 else {
-            return target;
-        };
-        let t = 1. - (1. - (start.elapsed().as_secs_f32() / 0.12).min(1.)).powi(3);
-        let mut c = 0;
-        for shift in [0, 8, 16] {
-            let a = ((base >> shift) & 255) as f32;
-            let b = ((target >> shift) & 255) as f32;
-            c |= ((a + (b - a) * t).round() as u32) << shift;
-        }
-        c
-    }
-}
+mod fade;
+pub use fade::Fade;

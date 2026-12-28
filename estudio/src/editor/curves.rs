@@ -36,18 +36,16 @@ impl Editor {
         for (i, v) in [(1, a), (2, b)] {
             let dx = r.left + i * w / 3;
             let dy = r.bottom - v as i32;
-            unsafe {
-                let old = SelectObject(c.0, GetStockObject(DC_PEN));
-                SetDCPenColor(c.0, GOLD);
-                MoveToEx(
-                    c.0,
-                    if i == 1 { r.left } else { r.right },
-                    if i == 1 { r.bottom } else { r.top },
-                    null_mut(),
-                );
-                LineTo(c.0, dx, dy);
-                SelectObject(c.0, old);
-            }
+            c.line(
+                if i == 1 {
+                    (r.left, r.bottom)
+                } else {
+                    (r.right, r.top)
+                },
+                (dx, dy),
+                GOLD,
+                1.3,
+            );
             c.block(rect(dx - 6, dy - 6, 13, 13), GOLD, 7);
             c.block(rect(dx - 3, dy - 3, 7, 7), BG, 4);
         }

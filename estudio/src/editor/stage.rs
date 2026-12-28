@@ -61,22 +61,18 @@ impl Editor {
         let middle = (r.left + r.right) / 2;
         let knob = Self::rotate_point(r, a, middle, r.top + 19);
         let anchor = Self::rotate_point(r, a, middle, r.top);
-        unsafe {
-            SaveDC(c.0);
-            IntersectClipRect(
-                c.0,
+        {
+            c.clip(rect(
                 232 + self.side(),
                 98,
-                self.width - 232 - self.side(),
-                self.top() - 134,
-            );
-            SelectObject(c.0, GetStockObject(DC_PEN));
-            SetDCPenColor(c.0, GOLD);
-            MoveToEx(c.0, anchor.0, anchor.1, null_mut());
-            LineTo(c.0, knob.0, knob.1);
-            MoveToEx(c.0, pts[3].0, pts[3].1, null_mut());
-            for (x, y) in pts {
-                LineTo(c.0, x, y);
+                self.width - 464 - 2 * self.side(),
+                self.top() - 232,
+            ));
+            c.line(anchor, knob, GOLD, 1.3);
+            let mut prev = pts[3];
+            for p in pts {
+                c.line(prev, p, GOLD, 1.35);
+                prev = p;
             }
             for (x, y) in pts {
                 c.block(rect(x - 4, y - 4, 9, 9), GOLD, 2);
@@ -84,7 +80,7 @@ impl Editor {
             }
             c.block(rect(knob.0 - 9, knob.1 - 9, 19, 19), GOLD, 10);
             c.icon(rect(knob.0 - 9, knob.1 - 9, 19, 19), "\u{e72c}", BG, 11);
-            RestoreDC(c.0, -1);
+            c.unclip();
         }
     }
     pub fn grab(&mut self, hwnd: HWND, x: i32, y: i32) -> bool {

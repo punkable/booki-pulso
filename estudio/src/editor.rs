@@ -38,7 +38,6 @@ use booki_estudio::{
     timeline::{length, load_document, save_document},
 };
 const ROW: i32 = 66;
-#[path = "../../ui/native.rs"]
 mod native;
 use native::*;
 mod view;
@@ -124,6 +123,8 @@ enum Done {
     Cleared,
 }
 struct Editor {
+    renderer: Option<Renderer>,
+    software: bool,
     exe: PathBuf,
     format: Export,
     clips: Vec<Clip>,
@@ -859,17 +860,45 @@ impl Editor {
     fn paint(&mut self, hwnd: HWND) {
         unsafe {
             let mut ps = PAINTSTRUCT::default();
-            let window = BeginPaint(hwnd, &mut ps);
+            BeginPaint(hwnd, &mut ps);
             let mut r = RECT::default();
             GetClientRect(hwnd, &mut r);
             self.width = r.right;
             self.height = r.bottom;
             self.zoom = self.zoom.min(self.max_zoom());
-            buffered(window, r.right, r.bottom, |dc| {
-                self.draw(dc);
-                #[cfg(test)]
-                window_test::painted(dc, r.right, r.bottom);
-            });
+            if r.right > 0 && r.bottom > 0 {
+                let mut last = None;
+                for attempt in 0..2 {
+                    let result = self
+                        .renderer
+                        .take()
+                        .map(Ok)
+                        .unwrap_or_else(|| Renderer::new(hwnd, self.software))
+                        .and_then(|mut renderer| {
+                            renderer.paint(self.width, self.height, |c| self.draw(c))?;
+                            Ok(renderer)
+                        });
+                    match result {
+                        Ok(renderer) => {
+                            self.renderer = Some(renderer);
+                            last = None;
+                            break;
+                        }
+                        Err(e) => {
+                            last = Some(e);
+                            if attempt == 0 {
+                                self.software = true;
+                            }
+                        }
+                    }
+                }
+                if let Some(err) = last {
+                    #[cfg(test)]
+                    eprintln!("Direct2D error {err:?}");
+                    let _ = err;
+                    SetWindowTextW(hwnd, wide("Estudio · Direct2D no disponible").as_ptr());
+                }
+            }
             EndPaint(hwnd, &ps);
         }
     }
@@ -1145,6 +1174,8 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
 }
 fn new_editor(exe: PathBuf, format: Export) -> Editor {
     Editor {
+        renderer: None,
+        software: false,
         exe,
         format,
         clips: vec![],
@@ -1272,7 +1303,40 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
 #[cfg(test)]
 mod pictures {
     use super::*;
-    include!("../../tests/snapshot.rs");
+    pub(super) fn png(name: &str, w: i32, h: i32, bytes: &[u8]) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        assert_eq!(bytes.len(), (w * h * 4) as usize);
+        let mut process = Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-pix_fmt",
+                "bgra",
+                "-s",
+                &format!("{w}x{h}"),
+                "-i",
+                "pipe:0",
+                "-frames:v",
+                "1",
+                "-pix_fmt",
+                "rgb24",
+            ])
+            .arg(std::env::temp_dir().join(name))
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        process.stdin.take().unwrap().write_all(bytes).unwrap();
+        assert!(process.wait().unwrap().success());
+    }
+    fn screenshot(name: &str, w: i32, h: i32, draw: impl FnOnce(Canvas)) {
+        let mut gpu = Renderer::new(null_mut(), true).unwrap();
+        gpu.paint(w, h, draw).unwrap();
+        png(name, w, h, &gpu.pixels().unwrap());
+    }
     include!("../../tests/scenery.rs");
     #[test]
     #[ignore = "needs Windows and FFmpeg"]

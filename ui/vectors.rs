@@ -1,8 +1,13 @@
 //! Small 24-unit paths shared by the selector and editing tools.
 // (-1,-1) starts a separate stroke.
-use super::polish::stroke;
+
 use super::*;
-pub fn icon(dc: HDC, r: RECT, glyph: &str, color: u32, size: i32) -> bool {
+pub fn icon(
+    r: RECT,
+    glyph: &str,
+    size: i32,
+    stroke: impl FnOnce(&[(f32, f32)], f32) -> bool,
+) -> bool {
     let points: &[(i8, i8)] = match glyph {
         "\u{e80a}" => &[
             (3, 3),
@@ -392,5 +397,5 @@ pub fn icon(dc: HDC, r: RECT, glyph: &str, color: u32, size: i32) -> bool {
             (cx + (x - 12) as f32 * unit, cy + (y - 12) as f32 * unit)
         };
     }
-    stroke(dc, &path[..points.len()], color, (unit * 2.).max(1.4))
+    stroke(&path[..points.len()], (unit * 2.).max(1.4))
 }
