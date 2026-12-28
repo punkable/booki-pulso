@@ -122,6 +122,14 @@ enum Done {
     Usage(String),
     Cleared,
 }
+struct Revision {
+    clips: Vec<Clip>,
+    notes: Notes,
+    selected: usize,
+    at: u64,
+    media_scroll: usize,
+    scroll: usize,
+}
 struct Editor {
     renderer: Option<Renderer>,
     software: bool,
@@ -129,8 +137,8 @@ struct Editor {
     format: Export,
     clips: Vec<Clip>,
     notes: Notes,
-    undo: Vec<(Vec<Clip>, Notes)>,
-    redo: Vec<(Vec<Clip>, Notes)>,
+    undo: Vec<Revision>,
+    redo: Vec<Revision>,
     job: Option<Receiver<io::Result<Done>>>,
     transform: Option<stage::Transform>,
     drag: Option<Drag>,
@@ -212,7 +220,14 @@ impl Editor {
         if self.undo.len() == 60 {
             self.undo.remove(0);
         }
-        self.undo.push((self.clips.clone(), self.notes.clone()));
+        self.undo.push(Revision {
+            clips: self.clips.clone(),
+            notes: self.notes.clone(),
+            selected: self.selected,
+            at: self.player.pos,
+            media_scroll: self.media_scroll,
+            scroll: self.scroll,
+        });
         self.redo.clear();
         self.dirty = true;
         self.pending_save = true;
@@ -544,10 +559,14 @@ impl Editor {
                     (&mut self.redo, &mut self.undo)
                 };
                 if let Some(prev) = from.pop() {
-                    to.push((
-                        std::mem::replace(&mut self.clips, prev.0),
-                        std::mem::replace(&mut self.notes, prev.1),
-                    ));
+                    to.push(Revision {
+                        clips: std::mem::replace(&mut self.clips, prev.clips),
+                        notes: std::mem::replace(&mut self.notes, prev.notes),
+                        selected: std::mem::replace(&mut self.selected, prev.selected),
+                        at: std::mem::replace(&mut self.player.pos, prev.at),
+                        media_scroll: std::mem::replace(&mut self.media_scroll, prev.media_scroll),
+                        scroll: std::mem::replace(&mut self.scroll, prev.scroll),
+                    });
                     self.dirty = true;
                     self.pending_save = true;
                     self.player.current = None;
@@ -1686,10 +1705,12 @@ mod pictures {
         assert_eq!(ui.clips[0].track, ui.clips[1].track);
         ui.action(hwnd, 1);
         assert_eq!(ui.clips.len(), before);
+        assert_eq!(ui.selected, 0);
         ui.tools(hwnd, 55);
         assert_eq!(ui.clips[before].at, 8000);
         ui.action(hwnd, 1);
         assert_eq!(ui.clips.len(), before);
+        assert_eq!(ui.selected, 0);
         ui.player.pos = 2800;
         ui.tools(hwnd, 56);
         assert_eq!(ui.clips[0].at, 2800);

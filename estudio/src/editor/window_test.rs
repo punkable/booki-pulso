@@ -148,6 +148,7 @@ pub(super) fn run(mut ui: Editor) {
                 .expect("resized frame");
             super::pictures::png(file, w, h, &frame);
         };
+        click(hwnd, 242, top - 138);
         click(hwnd, 125, 84);
         click(hwnd, 65, 224);
         assert!(check(|ui| ui.text_panel && ui.player.pos == 2100));
