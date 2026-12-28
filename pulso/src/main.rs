@@ -218,6 +218,30 @@ impl Recorder {
         self.segments += 1;
         Ok(())
     }
+    // Use media time, never wall clock time. A missing probe must not lose a take.
+    fn chapters(&self) -> io::Result<()> {
+        let mut meta = String::from(";FFMETADATA1\n");
+        let mut start = 0u64;
+        for i in 0..self.segments {
+            let path = self.work.join(format!("part{i}.mkv"));
+            let (seconds, _) = booki_media::probe(&self.exe, &path)?;
+            let duration = (seconds * 1000.).round() as u64;
+            let end = start
+                .checked_add(duration)
+                .filter(|end| *end > start)
+                .ok_or_else(error)?;
+            let title = if i == 0 {
+                "Inicio".into()
+            } else {
+                format!("Reanudación {i}")
+            };
+            meta.push_str(&format!(
+                "[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle={title}\n"
+            ));
+            start = end;
+        }
+        fs::File::create_new(self.work.join("chapters.txt"))?.write_all(meta.as_bytes())
+    }
     fn save(&mut self) -> io::Result<()> {
         self.pause()?;
         if self.segments == 0 {
@@ -229,25 +253,30 @@ impl Recorder {
         }
         drop(list);
         let tmp = self.work.join("out.mp4");
-        run(ffmpeg(&self.exe)?.current_dir(&self.work).args([
-            "-f",
-            "concat",
-            "-safe",
-            "1",
-            "-i",
-            "list.txt",
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            "out.mp4",
-        ]))?;
+        let mut cmd = ffmpeg(&self.exe)?;
+        cmd.current_dir(&self.work)
+            .args(["-f", "concat", "-safe", "1", "-i", "list.txt"]);
+        let chapters = self.segments > 1 && self.chapters().is_ok();
+        if chapters {
+            cmd.args([
+                "-f",
+                "ffmetadata",
+                "-i",
+                "chapters.txt",
+                "-map_chapters",
+                "1",
+            ]);
+        }
+        run(cmd.args(["-c", "copy", "-movflags", "+faststart", "out.mp4"]))?;
         let name = format!("Pantalla · {} · Toma {:03}.mp4", self.when, self.take);
         publish(&tmp, &self.work.parent().ok_or_else(error)?.join(name))?;
         for i in 0..self.segments {
             fs::remove_file(self.work.join(format!("part{i}.mkv")))?
         }
         fs::remove_file(self.work.join("list.txt"))?;
+        if chapters {
+            fs::remove_file(self.work.join("chapters.txt"))?;
+        }
         self.segments = 0;
         self.take += 1;
         Ok(())
@@ -287,7 +316,13 @@ fn worker() -> io::Result<()> {
         Some("--primary") => Some(windows::prepare()?),
         _ => return Err(error()),
     };
-    let dir = folder(&root, &format!("Pantalla {}", stamp()))?;
+    let when = stamp();
+    let root = if args.next().as_deref() == Some(std::ffi::OsStr::new("--monthly")) {
+        root.join(when.get(..7).ok_or_else(error)?)
+    } else {
+        root
+    };
+    let dir = folder(&root, &format!("Pantalla {when}"))?;
     let work = folder(&dir, ".pulso")?;
     let mut r = Recorder {
         exe,

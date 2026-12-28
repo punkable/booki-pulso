@@ -1,4 +1,9 @@
-# Pulso
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/firma-oscuro.svg"/>
+    <img src="assets/brand/firma.svg" width="340" alt="Pulso · Vídeo por Booki"/>
+  </picture>
+</h1>
 
 Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus tomas con **Estudio**. Los dos complementos de Windows se pueden activar por separado.
 
@@ -34,6 +39,18 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 Para verificar vídeo y audio generados sin capturar el escritorio, instala FFmpeg y FFprobe, ejecuta `cargo build --workspace --locked` y después `python tests/roundtrip.py`. Las pruebas no necesitan micrófono ni acceso a documentos.
 
 El modo de pruebas del grabador usa H.264 por CPU. La captura real crea archivos temporales de vídeo y PCM sin cifrar dentro de la carpeta de sesión. Si se interrumpe la escritura, pueden quedar archivos recuperables en .pulso. No usar con información sensible durante las pruebas. La selección de ventana, la vista previa secundaria y el ajuste automático durante la toma siguen pendientes.
+
+## Del dock a Estudio
+
+![Vista de diseño de los widgets claros y oscuros](assets/brand/widgets.png)
+
+En **Widgets → Multimedia** puedes fijar ambos por separado. El tamaño compacto muestra el estado en la mejilla del capibara. De izquierda a derecha se ven Pulso, grabación, pausa, Estudio y procesamiento. La tarjeta ancha añade texto y el dock vertical vuelve al icono. La ilustración compara dos radios de esquina.
+
+Cada sesión tiene su carpeta y una toma numerada por archivo. Puedes agrupar las sesiones por mes. Cuando reanudas una toma, Pulso añade un capítulo al MP4 si FFprobe puede medir los segmentos. Los reproductores compatibles permiten saltar a cada reanudación.
+
+Estudio detecta hasta 48 pausas de al menos 1,5 segundos y deja 250 ms a cada lado. Revisa la selección antes de exportar una copia. Si confirmas el envío a OpenCode, el asistente recibe únicamente los intervalos en milisegundos. El análisis local funciona sin conexión.
+
+[Identidad e iconos de Pulso](assets/brand/Identidad.md)
 
 ## Protocolo experimental
 

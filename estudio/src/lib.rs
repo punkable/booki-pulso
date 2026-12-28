@@ -183,39 +183,7 @@ pub enum Transition {
     Slide,
 }
 
-fn probe(exe: &Path, video: &Path) -> io::Result<(f64, bool)> {
-    let tool = exe.with_file_name(if cfg!(windows) {
-        "ffprobe.exe"
-    } else {
-        "ffprobe"
-    });
-    let mut cmd = std::process::Command::new(tool);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        cmd.creation_flags(0x08000000);
-    }
-    let info = cmd
-        .args([
-            "-v",
-            "error",
-            "-protocol_whitelist",
-            "file",
-            "-show_entries",
-            "format=duration:stream=codec_type",
-            "-of",
-            "default=noprint_wrappers=1",
-        ])
-        .arg(video.canonicalize()?)
-        .output()?;
-    let raw = String::from_utf8_lossy(&info.stdout);
-    let duration = raw
-        .lines()
-        .find_map(|l| l.strip_prefix("duration=")?.parse::<f64>().ok())
-        .filter(|s| s.is_finite() && *s > 0.)
-        .ok_or(io::ErrorKind::InvalidData)?;
-    Ok((duration, raw.lines().any(|l| l == "codec_type=audio")))
-}
+use booki_media::probe;
 impl Export {
     /// Normalize clocks, pixel formats and stream layouts before joining two clips.
     pub fn join(

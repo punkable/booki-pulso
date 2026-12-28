@@ -18,12 +18,12 @@ def streams(path):
     info = sp.check_output([probe, "-v", "error", "-show_entries", "stream=codec_type,width,height:format=duration", "-of", "json", path])
     data = json.loads(info)
     assert float(data["format"]["duration"]) > 0
-    assert [s["codec_type"] for s in data["streams"]] == ["video", "audio"]
+    assert [s["codec_type"] for s in data["streams"] if s["codec_type"] != "data"] == ["video", "audio"]
     return data["streams"][0]
 
 with tempfile.TemporaryDirectory() as tmp:
     folder = Path(tmp).resolve()
-    with sp.Popen([exe("pulso"), "--test-pattern", ffmpeg, folder, "30", "1080", "silent"],
+    with sp.Popen([exe("pulso"), "--test-pattern", ffmpeg, folder, "30", "1080", "silent","--monthly"],
                   text=True, stdin=sp.PIPE, stdout=sp.PIPE) as worker:
         for cmd, state in [("", "RECORDING"), ("PAUSE", "PAUSED"), ("RESUME", "RECORDING"),
                            ("CUT", "READY"), ("RESUME", "RECORDING"), ("STOP", "SAVED")]:
@@ -35,9 +35,15 @@ with tempfile.TemporaryDirectory() as tmp:
             if state == "RECORDING":
                 time.sleep(.55)
         assert worker.wait(10) == 0
-    takes = sorted(folder.glob("*/*.mp4"))
+    takes = sorted(folder.glob("????-??/*/*.mp4"), key=lambda path:path.name[-7:])
     assert len(takes) == 2 and takes[0].name.endswith("001.mp4") and takes[1].name.endswith("002.mp4")
-    for take in takes:
+    for index, take in enumerate(takes):
+        chapters=json.loads(sp.check_output([probe,"-v","error","-show_chapters","-of","json",take]))["chapters"]
+        if index==0:
+            assert len(chapters)==2 and chapters[1]["tags"]["title"]=="Reanudación 1"
+            assert 0<float(chapters[1]["start_time"])<float(chapters[1]["end_time"])
+        else:
+            assert not chapters
         assert streams(take)["width"] == 1920
     sp.run([exe("estudio"),"--effects",folder],check=True)
     for mode, height, expected in [("vertical","1080",(1080,1920)), ("horizontal","1440",(2560,1440)), ("crop","1080",(1080,1920))]:
