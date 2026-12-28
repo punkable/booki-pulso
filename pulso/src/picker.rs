@@ -504,6 +504,25 @@ fn preview_window_capture() {
             ])
             .status()
             .unwrap();
+        let graphics = std::process::Command::new("ffmpeg")
+            .args([
+                "-v",
+                "error",
+                "-init_hw_device",
+                "d3d11va",
+                "-f",
+                "lavfi",
+                "-i",
+                "color=s=320x180",
+                "-frames:v",
+                "1",
+                "-f",
+                "null",
+                "-",
+            ])
+            .status()
+            .unwrap();
+        println!("D3D11 device available: {}", graphics.success());
         let graph = super::capture_filter(target.id, "30", 1920, "1080").unwrap();
         let mut probe = std::process::Command::new("ffmpeg")
             .args([
@@ -517,7 +536,6 @@ fn preview_window_capture() {
                 "null",
                 "-",
             ])
-            .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
         let mut supported = false;
@@ -525,6 +543,11 @@ fn preview_window_capture() {
             if let Some(done) = probe.try_wait().unwrap() {
                 supported = done.success();
                 break;
+            }
+            let mut message = MSG::default();
+            while PeekMessageW(&mut message, window, 0, 0, PM_REMOVE) != 0 {
+                TranslateMessage(&message);
+                DispatchMessageW(&message);
             }
             let dc = GetDC(window);
             SetDCBrushColor(dc, if frame % 2 == 0 { GOLD } else { CARD });
