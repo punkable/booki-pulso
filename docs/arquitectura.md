@@ -8,7 +8,7 @@ Al instalar Pulso mostrar «Incluir Estudio» sin marcar. Indicar descarga e ins
 
 Construir dos paquetes independientes para x64 y ARM64. La biblioteca media comparte código en compilación. Medir el coste de duplicar código antes de introducir dependencias binarias compartidas. Comparar instalador, tiempo de arranque, CPU y memoria del dock base, con complementos inactivos y durante el uso. Cerrar ventanas sin trabajos pendientes libera el proceso correspondiente.
 
-Inicialmente publicar paquetes versionados con URL y SHA-256 fijados en el catálogo del dock. El catálogo actual requiere actualizar Booki para cambiar una versión fijada. Para actualizaciones independientes se necesita un manifiesto firmado que declare versión, arquitectura, tamaño, hash y compatibilidad del protocolo. Verificar antes de extraer, instalar en una carpeta nueva, validar arranque y conservar la última versión válida. Diferir cambios mientras haya capturas o exportaciones. No distribuir claves privadas ni aceptar paquetes arbitrarios indicados por un proyecto.
+En Booki 3 la distribución usa un manifiesto firmado por componente y arquitectura. El dock verifica versión, compatibilidad, tamaño y SHA-256. Antes de activar el binario comprueba su respuesta a `--booki-protocol`. El dock conserva una versión anterior y verifica la integridad en cada inicio. Las compilaciones de prueba también aceptan los ejecutables concretos empaquetados con ellas. Los proyectos nunca eligen qué binario se ejecuta.
 
 ## Biblioteca y edición
 

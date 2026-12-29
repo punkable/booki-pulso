@@ -7,7 +7,9 @@
 
 Graba desde el dock de [Booki](https://github.com/punkable/booki) y monta tus tomas con **Estudio**. Los dos complementos de Windows se pueden activar por separado.
 
-> Rama experimental. No hay versión pública ni instalador independiente.
+> Prueba de **Pulso y Estudio 0.1.0** para Booki 3.0, protocolo 1. La compilación conjunta incluye los dos ejecutables de prueba. Aún no hay una versión pública firmada.
+
+[Notas de la primera versión](docs/0.1.0.md)
 
 ## Una sesión de prueba
 
@@ -75,7 +77,13 @@ Estudio detecta hasta 48 pausas de al menos 1,5 segundos y deja 250 ms a cada la
 
 [Identidad e iconos de Pulso](assets/brand/Identidad.md)
 
-## Protocolo experimental
+## Actualizaciones desde Booki 3
+
+En Ajustes abre la pestaña del complemento y pulsa **Instalar** o **Actualizar**. Cuando haya una versión estable firmada, Booki comprobará su compatibilidad y la activará al volver a abrir ese complemento. Puedes restaurar la versión anterior si está disponible. Guarda el proyecto antes de cambiar de versión. Los ajustes personales, las tomas y los proyectos quedan fuera de la instalación.
+
+## Protocolo 1
+
+La consulta `--booki-protocol` devuelve el producto, el protocolo y la versión, por ejemplo `booki-estudio 1 0.1.0`. Mantener los comandos del protocolo permite actualizar los complementos sin distribuir otra versión del dock.
 
 El dock inicia el proceso solo al pedir una acción. Pulso enumera dispositivos con `--devices` y mide durante cuatro segundos con `--levels` o `--listen`. La segunda opción reproduce el búfer en memoria después de dejar de capturar. Los identificadores locales se comparan por SHA-256. No publicar el resultado de la enumeración.
 
@@ -128,15 +136,17 @@ Arrastra los separadores o intercambia los paneles laterales en la barra superio
 
 Estudio se abre maximizado. F11 ocupa el monitor actual y vuelve a la ventana anterior. F amplía solo el visor. El espacio de trabajo ajusta los paneles y el tamaño de la interfaz al monitor. En la barra superior de los espacios amplios, pulsa **Visor** para alternar entre Auto, 60, 30 y 24 fps. Es una preferencia local. Auto empieza a la cadencia del proyecto y reduce la carga tras dos bloques de decodificación lenta. El contador de imágenes distintas presentadas se mide en la ventana y puede ser inferior al objetivo.
 
-Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. A 30 y 60 fps se prepara un bloque de un segundo a 480 × 270 y se adelanta el siguiente. Los proyectos verticales intercambian el ancho y el alto. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
+Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. En el visor amplio se usan hasta 960 × 540 durante la reproducción. La descodificación continua reutiliza el mismo proceso en tramos de hasta seis segundos y adelanta bloques de 200 ms a 30 o 60 fps. Para montajes complejos o si falla el proceso hay una ruta alternativa a 480 × 270. Los proyectos verticales intercambian el ancho y el alto. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
 
 ### Tomas y acabado
 
-En **Tomas**, escribe para buscar por nombre, fecha o número. Alterna entre orden por fecha y por nombre. Elige con las flechas y confirma con Intro o con **Añadir al montaje**. La biblioteca mantiene las miniaturas recientes en memoria mientras está abierta.
+En **Tomas**, pulsa la estrella de la selección para guardar una favorita en este equipo. Filtra por sesión o busca por nombre, fecha o número. Arrastra una toma a la secuencia para superponerla como capa nueva. Alterna entre orden por fecha y por nombre. Elige con las flechas y confirma con Intro o con **Añadir al montaje**. La biblioteca mantiene las miniaturas recientes en memoria mientras está abierta.
 
 Selecciona un fragmento de vídeo para elegir su entrada. En una ventana estrecha, abre **Entrada**. El fundido parte de negro. Al disolver o deslizar sobre un corte contiguo se mantiene el último fotograma del clip anterior. La duración elegida se limita al fragmento. El audio conserva su posición. Pulsa **Ver desde el corte** para revisar la unión.
 
-En **Texto**, ajusta la tipografía, el tamaño y la altura de los subtítulos. Activa **Incluir en MP4** para incrustarlos. El SRT conserva texto y tiempos. La textura de grano afecta a la imagen completa antes de aplicar los subtítulos y funciona también sin texto. El proyecto guarda estos ajustes. Para volver a versiones anteriores del editor conserva aparte el archivo original.
+Pulsa **C** para entrar en **Color**. Elige un aspecto o importa una LUT 3D .cube de dominio normalizado. La tabla se remuestrea a 17 puntos por eje y queda en el proyecto. Arrastra para modificar luz, contraste, temperatura, saturación, sombras, luces o el tono medio de cada canal. El clic derecho restablece un control. **Comparar color** suspende los cambios cromáticos en el visor y mantiene el grano, la viñeta y el halo. **Reiniciar** también elimina esa textura. Puedes deshacer la operación.
+
+En **Texto**, ajusta la tipografía, el tamaño y la altura de los subtítulos. Además de texto fijo puedes elegir un fundido o resaltar palabras. Énfasis estima los tiempos dentro de cada frase, con un máximo de 24 palabras y al menos 100 ms por palabra. Las frases más densas se muestran fijas. Activa **Incluir en MP4** para incrustarlos. El SRT conserva texto y tiempos. La textura de grano afecta a la imagen completa antes de aplicar los subtítulos y funciona también sin texto. El proyecto guarda estos ajustes. Para volver a versiones anteriores del editor conserva aparte el archivo original.
 
 ### Editar desde el visor
 
