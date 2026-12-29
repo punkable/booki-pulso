@@ -249,10 +249,11 @@ impl Editor {
         let mut anchor = Instant::now();
         if let (Some(start), Some(chunk)) = (p.started, &p.current) {
             p.pos = (chunk.at + start.elapsed().as_millis() as u64).min(chunk.end);
+            // Match Preview::sample's nearest frame rounding at block boundaries.
             // Wakeups can be slightly early at block boundaries. Retain
             // the original audio clock instead of adding the jitter to it.
             if p.pos < chunk.end {
-                if p.next.is_none() || chunk.end - p.pos > 3 {
+                if p.next.is_none() || (chunk.end - p.pos) * chunk.rate > 500 {
                     return;
                 }
                 p.pos = chunk.end;

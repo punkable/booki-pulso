@@ -3,7 +3,80 @@ use booki_estudio::cinema::{Entry, Type};
 
 const GRAIN: [u8; 4] = [0, 6, 12, 20];
 const DURATION: [u64; 4] = [200, 400, 700, 1000];
+#[derive(Clone, Copy)]
+pub(super) struct EntryDrag {
+    pub id: usize,
+    pub from: (i32, i32),
+    pub pointer: Option<(i32, i32)>,
+}
 impl Editor {
+    pub fn transition_at(&self, x: i32, y: i32) -> Option<usize> {
+        if !(LEFT..self.width).contains(&x) || !(self.top()..self.height - 28).contains(&y) {
+            return None;
+        }
+        let row = self.scroll + ((y - self.top()) / ROW) as usize;
+        self.clips.iter().position(|c| {
+            let (a, b) = self.bounds(c);
+            c.video && c.track.map(usize::from) == Some(row) && (a..b).contains(&x)
+        })
+    }
+    pub fn entry_overlay(&self, c: Canvas) {
+        let Some(EntryDrag {
+            id,
+            pointer: Some((x, y)),
+            ..
+        }) = self.entry_drag
+        else {
+            return;
+        };
+        let target = self.transition_at(x, y);
+        let label = if let Some(i) = target {
+            let clip = &self.clips[i];
+            let (a, b) = self.bounds(clip);
+            let left = a.max(LEFT);
+            let top =
+                self.top() + (clip.track.unwrap_or_default() as i32 - self.scroll as i32) * ROW;
+            c.tint(
+                rect(left, top + 3, (b - left).min(self.width - left), ROW - 6),
+                GOLD,
+                6,
+                0.21,
+            );
+            c.block(rect(left, top + 3, 4, ROW - 6), GOLD, 2);
+            format!("{}  ·  Entrada", Entry::ALL[id - 78].name())
+        } else {
+            "Suelta sobre un vídeo".into()
+        };
+        let tag = rect(
+            (x - 97).clamp(0, (self.width - 194).max(0)),
+            (y - 49).max(0),
+            194,
+            34,
+        );
+        c.block(tag, if target.is_some() { GOLD } else { CARD }, 8);
+        c.center(tag, &label, if target.is_some() { BG } else { INK }, -13);
+    }
+    pub fn release_entry(&mut self, hwnd: HWND, x: i32, y: i32, accept: bool) {
+        let Some(drag) = self.entry_drag.take() else {
+            return;
+        };
+        unsafe {
+            ReleaseCapture();
+        }
+        if !accept {
+            return;
+        }
+        if drag.pointer.is_some() {
+            let Some(i) = self.transition_at(x, y) else {
+                return;
+            };
+            self.selected = i;
+        } else if self.hit(x, y) != Some(drag.id) {
+            return;
+        }
+        self.action(hwnd, drag.id);
+    }
+
     pub fn subtitle(&self, c: Canvas, r: RECT) {
         if let Some(line) = self
             .notes
@@ -367,21 +440,36 @@ impl Editor {
                         label.top += 31;
                         let y = r.top + 9;
                         c.block(rect(mid - 21, y, 42, 20), BG, 4);
+                        let motion = if hot { self.fade.phase() } else { None };
                         for j in 0..16 {
-                            let alpha = match id {
-                                78 => {
-                                    if j >= 8 {
-                                        1.
-                                    } else {
-                                        0.
+                            let alpha = if let Some(t) = motion {
+                                match id {
+                                    78 => {
+                                        if t >= 0.5 {
+                                            1.
+                                        } else {
+                                            0.
+                                        }
                                     }
+                                    79 | 80 => t,
+                                    _ => (t * 16. - j as f32).clamp(0., 1.),
                                 }
-                                79 | 80 => j as f32 / 15.,
-                                _ => {
-                                    if j > 4 {
-                                        1.
-                                    } else {
-                                        0.
+                            } else {
+                                match id {
+                                    78 => {
+                                        if j >= 8 {
+                                            1.
+                                        } else {
+                                            0.
+                                        }
+                                    }
+                                    79 | 80 => j as f32 / 15.,
+                                    _ => {
+                                        if j > 4 {
+                                            1.
+                                        } else {
+                                            0.
+                                        }
                                     }
                                 }
                             };

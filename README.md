@@ -142,7 +142,7 @@ Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg pued
 
 En **Tomas**, pulsa la estrella de la selección para guardar una favorita en este equipo. Filtra por sesión o busca por nombre, fecha o número. Arrastra una toma a la secuencia para superponerla como capa nueva. Alterna entre orden por fecha y por nombre. Elige con las flechas y confirma con Intro o con **Añadir al montaje**. La biblioteca mantiene las miniaturas recientes en memoria mientras está abierta.
 
-Selecciona un fragmento de vídeo para elegir su entrada. En una ventana estrecha, abre **Entrada**. El fundido parte de negro. Al disolver o deslizar sobre un corte contiguo se mantiene el último fotograma del clip anterior. La duración elegida se limita al fragmento. El audio conserva su posición. Pulsa **Ver desde el corte** para revisar la unión.
+Selecciona un fragmento de vídeo para elegir su entrada o arrastra una transición sobre un vídeo de la secuencia. En una ventana estrecha, abre **Entrada**. El fundido parte de negro. Al disolver o deslizar sobre un corte contiguo se mantiene el último fotograma del clip anterior. La duración elegida se limita al fragmento. El audio conserva su posición. Pulsa **Ver desde el corte** para revisar la unión.
 
 Pulsa **C** para entrar en **Color**. Elige un aspecto o importa una LUT 3D .cube de dominio normalizado. La tabla se remuestrea a 17 puntos por eje y queda en el proyecto. Arrastra para modificar luz, contraste, temperatura, saturación, sombras, luces o el tono medio de cada canal. El clic derecho restablece un control. **Comparar color** suspende los cambios cromáticos en el visor y mantiene el grano, la viñeta y el halo. **Reiniciar** también elimina esa textura. Puedes deshacer la operación.
 

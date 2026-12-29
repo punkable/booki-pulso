@@ -1,9 +1,10 @@
 use super::*;
 /// A short, interruptible hover transition. Never keep an idle paint timer.
 #[derive(Default)]
-pub struct Fade(Option<std::time::Instant>);
+pub struct Fade(pub(super) Option<std::time::Instant>, pub(super) u128);
 impl Fade {
     pub fn start(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
+        self.1 = 120;
         let mut enabled = 0i32;
         unsafe {
             SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut enabled).cast(), 0);
@@ -13,7 +14,7 @@ impl Fade {
         }
     }
     pub fn tick(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
-        if self.0.is_none_or(|t| t.elapsed().as_millis() >= 120) {
+        if self.0.is_none_or(|t| t.elapsed().as_millis() >= self.1) {
             self.0 = None;
             unsafe {
                 KillTimer(hwnd, 6);

@@ -34,7 +34,7 @@ jobs:
           $options = ffmpeg -hide_banner -h filter=gfxcapture 2>&1 | Out-String
           Write-Output "Window backend options: hwnd=$($options.Contains('hwnd')) duplication=$($options.Contains('dup_frames')) aspect=$($options.Contains('scale_aspect'))"
           New-Item -ItemType Directory -Path captures
-          foreach ($name in 'color','before','rgb','library','qhd-text','qhd-transition','qhd-inspector','qhd-curve','qhd-play','qhd-focus','layout','audio','zoom','pulso') {
+          foreach ($name in 'color','before','rgb','library','qhd-text','qhd-transition','qhd-drop','qhd-inspector','qhd-curve','qhd-play','qhd-focus','layout','audio','zoom','pulso') {
             Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) "$name.png") -Destination captures -ErrorAction Stop
           }
       - uses: actions/upload-artifact@v7

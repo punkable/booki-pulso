@@ -491,7 +491,9 @@ impl Editor {
             && !self.focus_view
             && !self.text_panel
             && self.zoom == 1
+            && self.entry_drag.is_none()
             && self.library.is_none()
+            && !(self.animation && !self.graph_open)
             && (self.hover.is_none() || self.hover == Some(6))
             && c.backdrop(|c| self.workspace(c, true)).is_ok()
         {
@@ -1170,9 +1172,7 @@ impl Editor {
             Some(66..=69) => "Estilo de todos los subtítulos del proyecto",
             Some(70..=73) => "Ajustar el tamaño o la altura del texto",
             Some(74..=77) => "Textura de luminancia aplicada al vídeo antes de los subtítulos",
-            Some(78..=81) => {
-                "Entrada de la capa. Al disolver o deslizar se conserva el último fotograma anterior."
-            }
+            Some(78..=81) => "Haz clic para aplicar o arrastra la transición sobre un vídeo.",
             Some(82..=85) => "Duración de la entrada, limitada a la longitud del fragmento",
             Some(63) => "Pantalla completa    ·    F11",
             Some(64) => {
@@ -1254,6 +1254,7 @@ impl Editor {
             if self.dirty { GOLD } else { DIM },
             13,
         );
+        self.entry_overlay(c);
         if let Some(lib) = &self.library {
             if let Some((x, y)) = lib.drag {
                 let valid = (LEFT..w).contains(&x) && (self.top()..h - 28).contains(&y);

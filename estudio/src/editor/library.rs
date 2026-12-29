@@ -335,7 +335,7 @@ impl Library {
                 if self.items[index].favorite {
                     let flag = rect(cell.left + 13, cell.top + 12, 27, 27);
                     c.tint(flag, 0, 6, 0.8);
-                    c.icon(flag, "\u{e735}", GOLD, 15);
+                    c.icon(flag, "favorite", GOLD, 15);
                 }
                 let (name, take) = self.items[index]
                     .title
@@ -458,12 +458,7 @@ impl Library {
                 ),
                 14 => {
                     let star = self.items[self.filtered[self.selection]].favorite;
-                    c.icon(
-                        cell,
-                        if star { "\u{e735}" } else { "\u{e734}" },
-                        if star { GOLD } else { INK },
-                        17,
-                    )
+                    c.icon(cell, "favorite", if star { GOLD } else { INK }, 17)
                 }
                 9 => c.center(cell, "Añadir al montaje", BG, -14),
                 10 => c.center(

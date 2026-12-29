@@ -10,6 +10,17 @@ mod typeface;
 #[path = "../../../ui/vectors.rs"]
 mod vectors;
 pub use fade::Fade;
+impl Fade {
+    pub fn preview(&mut self, hwnd: windows_sys::Win32::Foundation::HWND) {
+        self.start(hwnd);
+        self.1 = 680;
+    }
+    pub fn phase(&self) -> Option<f32> {
+        self.0
+            .filter(|_| self.1 == 680)
+            .map(|v| (v.elapsed().as_secs_f32() / 0.68).min(1.))
+    }
+}
 use look::Look;
 use std::{cell::RefCell, collections::HashMap};
 use windows::{

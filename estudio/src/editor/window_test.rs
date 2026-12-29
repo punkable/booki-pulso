@@ -231,7 +231,9 @@ pub(super) fn run(mut ui: Editor) {
         GetClientRect(hwnd, &mut r);
         assert_eq!((r.right, r.bottom), (2560, 1440));
         let snap = |file| {
-            SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
+            if file != "qhd-drop.png" {
+                SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
+            }
             CAPTURE.set(true);
             InvalidateRect(hwnd, null(), 0);
             UpdateWindow(hwnd);
@@ -329,7 +331,30 @@ pub(super) fn run(mut ui: Editor) {
         press(18);
         press(101);
         assert!(check(|ui| ui.clips[ui.selected].video));
-        press(80);
+        let (start, end) = APP.with(|app| {
+            let state = app.borrow();
+            let ui = state.as_ref().unwrap();
+            let r = ui.control_area(80).unwrap();
+            let clip = &ui.clips[ui.selected];
+            let (a, b) = ui.bounds(clip);
+            let row = clip.track.unwrap() as i32 - ui.scroll as i32;
+            (
+                ((r.left + r.right) / 2, (r.top + r.bottom) / 2),
+                ((a + b) / 2, ui.top() + row * ROW + 24),
+            )
+        });
+        let (sx, sy) = point(start.0, start.1);
+        let (ex, ey) = point(end.0, end.1);
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, p(sx, sy));
+        SendMessageW(hwnd, WM_MOUSEMOVE, 1, p(ex, ey));
+        assert!(check(
+            |ui| ui.entry_drag.is_some() && ui.transition_at(end.0, end.1) == Some(ui.selected)
+        ));
+        snap("qhd-drop.png");
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, p(ex, ey));
+        assert!(check(|ui| ui.entry_drag.is_none()
+            && ui.clips[ui.selected].entry
+                == booki_estudio::cinema::Entry::Dissolve));
         press(84);
         pump_until(|ui| ui.player.ready());
         assert!(check(|ui| ui.clips[ui.selected].entry

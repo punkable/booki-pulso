@@ -167,6 +167,7 @@ struct Editor {
     text_panel: bool,
     effects: bool,
     grade: grade::Grading,
+    entry_drag: Option<inspector::EntryDrag>,
     focus_view: bool,
     zoom_drag: Option<u64>,
     scroll: usize,
@@ -781,6 +782,17 @@ impl Editor {
                 return;
             }
             if let Some(id) = self.hit(x, y) {
+                if (78..=81).contains(&id) {
+                    self.entry_drag = Some(inspector::EntryDrag {
+                        id,
+                        from: (x, y),
+                        pointer: None,
+                    });
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    return;
+                }
                 if (3020..=3031).contains(&id) {
                     self.grade_down(hwnd, id, x);
                     return;
@@ -1183,6 +1195,21 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         {
             return true;
         }
+        WM_MOUSEMOVE if ui.entry_drag.is_some() => {
+            if let Some(drag) = ui.entry_drag.as_mut()
+                && (drag.pointer.is_some() || (x - drag.from.0).abs() + (y - drag.from.1).abs() > 6)
+            {
+                drag.pointer = Some((x, y))
+            }
+        }
+        WM_LBUTTONUP | WM_CAPTURECHANGED | WM_CANCELMODE if ui.entry_drag.is_some() => {
+            ui.release_entry(hwnd, x, y, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_RBUTTONUP if ui.entry_drag.is_some() => {
+            if msg == WM_KEYDOWN && w == 27 {
+                ui.release_entry(hwnd, x, y, false)
+            }
+        }
         WM_TIMER if w == 8 => {
             if let Some(lib) = &mut ui.library {
                 lib.poll(hwnd);
@@ -1397,7 +1424,9 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 return true;
             }
             ui.hover = next;
-            if next.is_some() {
+            if matches!(next, Some(78..=81)) {
+                ui.fade.preview(hwnd)
+            } else if next.is_some() {
                 ui.fade.start(hwnd);
             }
         }
@@ -1560,6 +1589,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         text_panel: false,
         effects: false,
         grade: Default::default(),
+        entry_drag: None,
         focus_view: false,
         zoom_drag: None,
         scroll: 0,
