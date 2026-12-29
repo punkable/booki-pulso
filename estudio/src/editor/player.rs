@@ -9,6 +9,7 @@ pub(super) struct Player {
     pub playing: bool,
     rate: u64,
     clock: Option<Arc<AtomicBool>>,
+    reduced: bool,
     slow: u8,
     measure: Option<(Instant, u64, u64)>,
     pub measured: u64,
@@ -128,6 +129,10 @@ impl Editor {
         } else {
             self.layout.preview
         };
+        // The halo requires a full RGB split, blur and screen blend on CPU.
+        // Reserve the 60 Hz frame budget for motion. Paused frames and output
+        // keep full quality even when the transport is smaller.
+        self.player.reduced = play && self.player.rate == 60 && self.notes.grade.glow > 0;
         self.request(self.player.pos);
         self.status = "Preparando vista previa…";
         if play {
@@ -138,10 +143,48 @@ impl Editor {
             }
         }
     }
+    pub fn start_scrub(&mut self, hwnd: HWND, x: i32) {
+        if self.clips.is_empty() {
+            return;
+        }
+        self.scrub = Some(self.origin());
+        self.player.pause(hwnd);
+        self.player.drag_at = None;
+        unsafe {
+            SetCapture(hwnd);
+        }
+        self.scrub_to(hwnd, x);
+    }
+    pub fn scrub_to(&mut self, hwnd: HWND, x: i32) {
+        let at = self.origin() + (((x - LEFT).max(0) as f64 / self.scale()).round() as u64);
+        let mut f = self.notes.frame(at);
+        // The entire thumbnail between two ruler ticks represents the frame
+        // starting at the left tick. Match pixel boundaries even at 59/60.
+        if self.stride() == 1 {
+            if x < self.px(self.notes.time(f)) {
+                f = f.saturating_sub(1);
+            } else if x >= self.px(self.notes.time(f + 1)) {
+                f += 1;
+            }
+        }
+        let last = (length(&self.clips) * self.notes.fps())
+            .div_ceil(1000)
+            .saturating_sub(1);
+        let at = self.notes.time(f.min(last));
+        let ready = self.player.current.as_ref().is_some_and(|p| {
+            self.player.drag_at.is_some()
+                && p.w.max(p.h) == 640
+                && p.rate == self.notes.fps()
+                && (p.at..p.end).contains(&at)
+        });
+        self.player.pos = at;
+        self.player.drag_dirty = !ready;
+        self.drag_preview(hwnd);
+    }
     // At most one in-flight preview and one latest transform. Slow devices
     // naturally limit the refresh rate without building a queue of decodes.
     pub fn drag_preview(&mut self, hwnd: HWND) {
-        if self.transform.is_none() {
+        if self.transform.is_none() && self.scrub.is_none() {
             self.player.drag_dirty = false;
             self.player.drag_at = None;
             unsafe {
@@ -177,15 +220,24 @@ impl Editor {
         let owner = Arc::new(());
         let ticket = Arc::downgrade(&owner);
         self.player.ticket = Some(owner);
+        let jog = self.scrub.is_some().then(|| self.notes.fps());
         let playing = self.player.playing;
         self.player.requested = Some(Instant::now());
         let rate = self.player.rate;
         let mut grade = self.notes.grade.clone();
         grade.color = Default::default();
-        let wide = !self.software && (self.focus_view || self.width >= 1440);
+        let wide =
+            !self.player.reduced && !self.software && (self.focus_view || self.width >= 1440);
         let focus = self.focus_view
             || (self.width >= 1440 && self.transform.is_none() && self.scrub.is_none());
-        let (exe, format, clips) = (self.exe.clone(), self.format, self.clips.clone());
+        let (exe, format, mut clips) = (self.exe.clone(), self.format, self.clips.clone());
+        if playing && let Some(track) = self.solo {
+            for clip in &mut clips {
+                if clip.track != Some(track) {
+                    clip.muted = true;
+                }
+            }
+        }
         std::thread::spawn(move || {
             static DECODE: std::sync::Mutex<()> = std::sync::Mutex::new(());
             let _guard = DECODE.lock().unwrap_or_else(|e| e.into_inner());
@@ -199,8 +251,14 @@ impl Editor {
                 }
                 return;
             }
-            let mode = if focus { View::Inspect } else { View::Frame };
-            let _ = tx.send(project_preview(&exe, format, &clips, at, mode, grade));
+            let (from, mode) = if let Some(rate) = jog {
+                (at / 200 * 200, View::Jog(rate))
+            } else if focus {
+                (at, View::Inspect)
+            } else {
+                (at, View::Frame)
+            };
+            let _ = tx.send(project_preview(&exe, format, &clips, from, mode, grade));
         });
     }
     pub fn tick(&mut self, hwnd: HWND) {
@@ -211,9 +269,12 @@ impl Editor {
         {
             match rx.try_recv() {
                 Ok(Ok(mut v)) => {
+                    let mut resize = false;
                     if p.playing
                         && self.layout.preview == 0
-                        && p.started.is_some()
+                        && p.current
+                            .as_ref()
+                            .is_some_and(|previous| previous.end == v.at)
                         && v.end - v.at >= 190
                         && let Some(start) = p.requested.take()
                     {
@@ -223,14 +284,19 @@ impl Editor {
                             0
                         };
                         if p.slow >= 2 {
-                            p.rate = if p.rate == 60 { 30 } else { 24 };
+                            if !p.reduced && v.w.max(v.h) > 640 {
+                                p.reduced = true;
+                                resize = true;
+                            } else {
+                                p.rate = if p.rate == 60 { 30 } else { 24 };
+                            }
                             p.slow = 0;
                         }
                     }
                     if let Some(sound) = &p.sound {
                         sound.queue(std::mem::take(&mut v.pcm), v.end - v.at);
                     }
-                    if !p.playing || v.end >= len || v.rate != p.rate {
+                    if !p.playing || v.end >= len || v.rate != p.rate || resize {
                         p.pending = None;
                     }
                     p.next = Some(v);
@@ -275,6 +341,9 @@ impl Editor {
         };
         let end = chunk.end;
         if !p.playing {
+            if self.scrub.is_some() {
+                p.drag_dirty = !(chunk.at..chunk.end).contains(&p.pos);
+            }
             p.current = Some(chunk);
             p.pause(hwnd);
             self.status = "Pausa    ·    Espacio para reproducir";
@@ -286,8 +355,16 @@ impl Editor {
             p.sound = Some(sound);
         }
         p.current = Some(chunk);
+        // Rebuild the sampled histogram at block cadence, not every frame.
+        if self.grade.open
+            && let Some(renderer) = &self.renderer
+        {
+            renderer.fresh.set(false);
+        }
         self.status = if self.layout.preview == 0 && p.rate < self.notes.fps() {
             "Vista previa adaptada a la carga. La exportación conserva su cadencia."
+        } else if p.reduced {
+            "Visor ligero para mantener la fluidez. El MP4 conserva la resolución elegida."
         } else {
             "Reproduciendo    ·    Espacio para pausar"
         };

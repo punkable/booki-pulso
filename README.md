@@ -132,9 +132,17 @@ Elige **Animar** sobre una capa de vídeo para interpolar escala, posición y op
 Arrastra los separadores o intercambia los paneles laterales en la barra superior. La distribución se recuerda en el archivo local de Estudio `workspace.json` y se puede restaurar sin modificar el proyecto.
 
 
+### Sincronizar imagen y sonido
+
+- Arrastra la regla para recorrer el montaje. Con el zoom de fotograma también puedes recorrer las miniaturas. La línea vertical marca el inicio del fotograma. Usa las flechas izquierda y derecha para avanzar de uno en uno. Mantén Mayús para mover un vídeo al máximo de zoom.
+- Importa vídeo o audio con Ctrl+I. WAV, FLAC, MP3, M4A, AAC, Ogg y Opus entran en una pista nueva a partir del cursor. El montaje admite hasta 48 fragmentos en total. Para exportar a MP4 incluye al menos un vídeo.
+- Superpón filas sin que se desplacen entre sí. Las pistas de vídeo con número mayor se dibujan delante de las de número menor. Las pistas de sonido se suman con independencia de su orden. La letra M silencia todos los fragmentos de audio de la fila y afecta a la exportación. S aísla la escucha en el visor hasta que vuelvas a pulsarlo o cambies la estructura del montaje.
+- Arrastra el borde de una toma para recortar y la onda para ajustar el volumen. Al mover un audio independiente, mantén Alt para evitar el imán. Ctrl+← y Ctrl+→ desplazan la selección un milisegundo si solo contiene audio o un fotograma si tiene imagen.
+- Al acercarte a diez segundos visibles o menos, Estudio calcula picos por milisegundo a partir de ambos canales a 48 kHz. La onda representa el original con su ganancia. El procesado de voz y el limitador pueden modificar el nivel al mezclar.
+
 ### Pantalla y reproducción
 
-Estudio se abre maximizado. F11 ocupa el monitor actual y vuelve a la ventana anterior. F amplía solo el visor. El espacio de trabajo ajusta los paneles y el tamaño de la interfaz al monitor. En la barra superior de los espacios amplios, pulsa **Visor** para alternar entre Auto, 60, 30 y 24 fps. Es una preferencia local. Auto empieza a la cadencia del proyecto y reduce la carga tras dos bloques de decodificación lenta. El contador de imágenes distintas presentadas se mide en la ventana y puede ser inferior al objetivo.
+Estudio se abre maximizado. F11 ocupa el monitor actual y vuelve a la ventana anterior. F amplía solo el visor. El espacio de trabajo ajusta los paneles y el tamaño de la interfaz al monitor. En la barra superior de los espacios amplios, pulsa **Visor** para alternar entre Auto, 60, 30 y 24 fps. Es una preferencia local. Auto empieza a la cadencia del proyecto. Ante dos bloques lentos reduce primero la resolución del visor y después la cadencia si hace falta. Con halo a 60 fps usa directamente 640 × 360 para la reproducción. El contador indica los fotogramas distintos presentados por segundo junto al lado corto de la vista previa. Puede quedar por debajo del objetivo.
 
 Direct2D compone la interfaz sobre D3D11 o usa WARP si falla la GPU. FFmpeg puede usar el decodificador del equipo para bloques largos con un máximo de dos capas de vídeo. La composición de filtros y el traslado de fotogramas siguen usando CPU y memoria. En el visor amplio se usan hasta 960 × 540 durante la reproducción. La descodificación continua reutiliza el mismo proceso en tramos de hasta seis segundos y adelanta bloques de 200 ms a 30 o 60 fps. Para montajes complejos o si falla el proceso hay una ruta alternativa a 480 × 270. Los proyectos verticales intercambian el ancho y el alto. Al pausar en una ventana amplia o en el visor ampliado se solicita una imagen de hasta 1280 × 720, también en vertical. La exportación conserva los fps y la resolución del proyecto.
 

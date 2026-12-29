@@ -36,6 +36,7 @@ mod output;
 mod player;
 mod stage;
 mod tools;
+mod tracks;
 use booki_estudio::{
     notes::Notes,
     storage,
@@ -74,7 +75,7 @@ fn choose_kind(
     } else if save {
         "MP4\0*.mp4\0"
     } else {
-        "Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0"
+        "Vídeo y audio\0*.mp4;*.mkv;*.webm;*.mov;*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0Audio\0*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0"
     });
     let ext = wide(if subtitle && project {
         "cube"
@@ -168,6 +169,7 @@ struct Editor {
     effects: bool,
     grade: grade::Grading,
     entry_drag: Option<inspector::EntryDrag>,
+    solo: Option<u8>,
     focus_view: bool,
     zoom_drag: Option<u64>,
     scroll: usize,
@@ -258,6 +260,7 @@ impl Editor {
         self.pending_save = true;
     }
     fn fit(&mut self) {
+        self.solo = None;
         // Legacy documents and new imports each start on an independent track.
         let mut used: Vec<_> = self.clips.iter().filter_map(|c| c.track).collect();
         used.sort_unstable();
@@ -629,11 +632,15 @@ impl Editor {
                     return;
                 }
                 if let Some(path) = choose(hwnd, false, false) {
-                    self.status = "Leyendo vídeo y forma de onda…";
+                    self.status = "Leyendo archivo y forma de onda…";
                     let exe = self.exe.clone();
+                    let at = self.player.pos;
                     let inset = self.clips.iter().any(|c| c.video);
                     self.job(hwnd, move || {
                         let mut c = Clip::open(&exe, &path, inset)?;
+                        if !c.video {
+                            c.at = at.min(86_400_000);
+                        }
                         c.peaks = storage::waveform(&c, &path, &exe)?.into();
                         Ok(Done::Clip(c))
                     });
@@ -781,7 +788,7 @@ impl Editor {
                 }
                 return;
             }
-            if let Some(id) = self.hit(x, y) {
+            if let Some(id) = self.hit(x, y).filter(|id| !matches!(id, 94 | 95)) {
                 if (78..=81).contains(&id) {
                     self.entry_drag = Some(inspector::EntryDrag {
                         id,
@@ -825,18 +832,7 @@ impl Editor {
                 return;
             }
             if (top - 34..top).contains(&y) && x >= LEFT {
-                self.scrub = Some(self.origin());
-                unsafe {
-                    SetCapture(hwnd);
-                }
-                self.seek(
-                    hwnd,
-                    self.notes.time(
-                        self.notes
-                            .frame(self.origin() + ((x - LEFT) as f64 / self.scale()) as u64),
-                    ),
-                    self.player.playing,
-                );
+                self.start_scrub(hwnd, x);
                 return;
             }
         }
@@ -844,6 +840,9 @@ impl Editor {
             return;
         }
         let track = self.scroll + ((y - top) / ROW) as usize;
+        if !right && self.track_button(hwnd, x, y, track) {
+            return;
+        }
         let Some((i, c)) = self.clips.iter().enumerate().find(|(_, c)| {
             let (a, b) = self.bounds(c);
             c.track == Some(track as u8) && (x < LEFT || (a..b).contains(&x))
@@ -874,15 +873,12 @@ impl Editor {
         } else {
             Handle::Move
         };
-        if self.stride() == 1 && matches!(handle, Handle::Move) && unsafe { GetKeyState(16) } >= 0 {
-            self.seek(
-                hwnd,
-                self.notes.time(
-                    self.notes
-                        .frame(self.origin() + ((x - LEFT) as f64 / self.scale()) as u64),
-                ),
-                false,
-            );
+        if self.stride() == 1
+            && c.video
+            && matches!(handle, Handle::Move)
+            && unsafe { GetKeyState(16) } >= 0
+        {
+            self.start_scrub(hwnd, x);
             return;
         }
         self.drag = Some(Drag {
@@ -911,7 +907,9 @@ impl Editor {
                 } else {
                     d.clip.at
                 };
-                if raw == 0 {
+                if !d.clip.video && d.clip.audio {
+                    raw
+                } else if raw == 0 {
                     0
                 } else {
                     self.notes
@@ -921,7 +919,7 @@ impl Editor {
                 }
             };
             let mut next = d.clip.drag(d.handle, delta);
-            if self.snap && !matches!(d.handle, Handle::Volume) {
+            if self.snap && unsafe { GetKeyState(18) } >= 0 && !matches!(d.handle, Handle::Volume) {
                 let mut best = 7. / d.px_ms;
                 let mut correction = 0;
                 let edges = [next.at, next.finish()];
@@ -972,6 +970,9 @@ impl Editor {
                 self.clips[d.index] = next;
                 self.fit();
                 self.seek(hwnd, self.player.pos, false);
+            } else if matches!(d.handle, Handle::Move) && d.x >= LEFT {
+                let at = self.origin() + ((d.x - LEFT) as f64 / self.scale()) as u64;
+                self.seek(hwnd, self.notes.time(self.notes.frame(at)), false);
             }
             unsafe {
                 ReleaseCapture();
@@ -1003,10 +1004,10 @@ impl Editor {
                 item(5, "Superponer en una esquina", c.inset);
             }
             if c.track.unwrap_or(0) > 0 {
-                item(6, "Bajar en la composición", false);
+                item(6, "Mover la pista hacia arriba en la lista", false);
             }
             if self.clips.iter().any(|other| other.track > c.track) {
-                item(7, "Subir en la composición", false);
+                item(7, "Mover la pista hacia abajo en la lista", false);
             }
             item(8, "Quitar capa", false);
             let mut pt = POINT::default();
@@ -1351,28 +1352,15 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 ui.release_transform(hwnd, false);
             }
         }
-        WM_MOUSEMOVE if ui.scrub.is_some() => {
-            let pos = ui.origin() + ((x - LEFT).max(0) as f64 / ui.scale()) as u64;
-            ui.player.pause(hwnd);
-            ui.player.pos = ui
-                .notes
-                .time(ui.notes.frame(pos))
-                .min(length(&ui.clips).saturating_sub(1));
-            unsafe {
-                SetTimer(hwnd, 5, 70, None);
-            }
-        }
+        WM_MOUSEMOVE if ui.scrub.is_some() => ui.scrub_to(hwnd, x),
         WM_TIMER if w == 6 => ui.fade.tick(hwnd),
-        WM_TIMER if w == 5 => {
-            unsafe {
-                KillTimer(hwnd, 5);
-            }
-            ui.seek(hwnd, ui.player.pos, false);
-        }
         WM_LBUTTONUP | WM_CAPTURECHANGED if ui.scrub.is_some() => {
+            if msg == WM_LBUTTONUP {
+                ui.scrub_to(hwnd, x);
+            }
             ui.scrub = None;
             unsafe {
-                KillTimer(hwnd, 5);
+                KillTimer(hwnd, 7);
                 ReleaseCapture();
             }
             ui.seek(hwnd, ui.player.pos, false);
@@ -1479,6 +1467,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             };
         }
         WM_KEYDOWN if unsafe { GetKeyState(17) } < 0 => match w {
+            37 | 39 => ui.nudge(hwnd, if w == 37 { -1 } else { 1 }),
             84 => ui.edit_text(hwnd),
             66 => ui.action(hwnd, 32),
             81 => ui.action(hwnd, 56),
@@ -1529,6 +1518,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 renderer.fresh.set(false);
             }
             if ui.transform.is_none()
+                && ui.scrub.is_none()
                 && before
                     == (
                         ui.player.frame_index(),
@@ -1590,6 +1580,7 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         effects: false,
         grade: Default::default(),
         entry_drag: None,
+        solo: None,
         focus_view: false,
         zoom_drag: None,
         scroll: 0,
@@ -1746,6 +1737,7 @@ mod pictures {
         png(name, w, h, &gpu.pixels().unwrap());
     }
     include!("../../tests/scenery.rs");
+    include!("../../tests/precision.rs");
     #[test]
     #[ignore = "needs Windows and FFmpeg"]
     fn preview_editor() {
@@ -1991,7 +1983,8 @@ mod pictures {
         unsafe {
             DestroyWindow(hwnd);
         }
-        window_test::run(ui);
+        let tracks = precision_clips(&ui.exe, &dir);
+        window_test::run(ui, tracks);
         // A cancelled preview may still have its MP4 open on Windows.
         for attempt in 0..=100 {
             match std::fs::remove_dir_all(&dir) {

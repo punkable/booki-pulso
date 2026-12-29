@@ -27,14 +27,14 @@ jobs:
           $env:PATH = "$env:RUNNER_TEMP\ffmpeg-9.0.2-essentials_build\bin;$env:PATH"
           python tests/roundtrip.py --release
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p booki-estudio --test montage -- --ignored
+          cargo test --locked -p booki-estudio --test montage --test precision -- --ignored
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo test --locked --workspace --bins preview_ -- --ignored --nocapture
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $options = ffmpeg -hide_banner -h filter=gfxcapture 2>&1 | Out-String
           Write-Output "Window backend options: hwnd=$($options.Contains('hwnd')) duplication=$($options.Contains('dup_frames')) aspect=$($options.Contains('scale_aspect'))"
           New-Item -ItemType Directory -Path captures
-          foreach ($name in 'color','before','rgb','library','qhd-text','qhd-transition','qhd-drop','qhd-inspector','qhd-curve','qhd-play','qhd-focus','layout','audio','zoom','pulso') {
+          foreach ($name in 'color','before','rgb','library','qhd-text','qhd-transition','qhd-drop','qhd-mix','f060','f061','f066','f067','qhd-inspector','qhd-curve','qhd-play','qhd-focus','layout','audio','zoom','pulso') {
             Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetTempPath()) "$name.png") -Destination captures -ErrorAction Stop
           }
       - uses: actions/upload-artifact@v7

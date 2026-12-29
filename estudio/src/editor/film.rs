@@ -9,10 +9,17 @@ pub(super) struct Strip {
     pub source: Arc<Vec<u8>>,
     pub start: u64,
 }
+pub(super) struct Wave {
+    pub source: Arc<Vec<u8>>,
+    pub from: u64,
+    pub peaks: Vec<u8>,
+}
+type Page = (Vec<Strip>, Vec<Wave>);
 #[derive(Default)]
 pub(super) struct Film {
     pub strips: Vec<Strip>,
-    pub(super) pending: Option<Receiver<Vec<Strip>>>,
+    pub waves: Vec<Wave>,
+    pub(super) pending: Option<Receiver<Page>>,
     ticket: Option<Arc<()>>,
 }
 impl Editor {
@@ -26,7 +33,10 @@ impl Editor {
     pub fn frames(&mut self, hwnd: HWND) {
         if let Some(rx) = &self.film.pending {
             match rx.try_recv() {
-                Ok(result) => self.film.strips = result,
+                Ok((frames, waves)) => {
+                    self.film.strips = frames;
+                    self.film.waves = waves
+                }
                 Err(mpsc::TryRecvError::Empty) => return,
                 Err(_) => {}
             }
@@ -40,6 +50,9 @@ impl Editor {
         let fps = self.notes.fps();
         let frame = move |ms: u64| (ms * fps + 500) / 1000;
         let time = move |i: u64| i * 1000 / fps;
+        let left = self.origin();
+        let right = left + self.span / self.zoom;
+        let detail = right - left <= 10000;
         let origin = frame(self.origin());
         let last = frame(self.origin() + self.span / self.zoom) + 1;
         let rows = ((self.height - self.top()) / ROW + 1).max(0) as usize;
@@ -48,7 +61,9 @@ impl Editor {
             .iter()
             .enumerate()
             .filter(|(_, c)| {
-                c.video
+                (c.video || detail && c.audio)
+                    && c.at < right
+                    && c.finish() > left
                     && (self.scroll..self.scroll + rows).contains(&(c.track.unwrap_or(0) as usize))
             })
             .map(|(i, c)| (i, c.clone()))
@@ -66,9 +81,25 @@ impl Editor {
             static SERIAL: Mutex<()> = Mutex::new(());
             let _lock = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
             let mut result = vec![];
+            let mut waves = vec![];
             for (i, clip) in work {
                 if ticket.strong_count() == 0 {
                     return;
+                }
+                if detail && clip.audio {
+                    let from = (clip.start + left.saturating_sub(clip.at)).saturating_sub(500);
+                    let to =
+                        (clip.start + right.saturating_sub(clip.at) + 500).min(clip.duration());
+                    if let Ok(peaks) = clip.detail(&exe, from, to.saturating_sub(from)) {
+                        waves.push(Wave {
+                            source: clip.peaks.clone(),
+                            from,
+                            peaks,
+                        });
+                    }
+                }
+                if !clip.video {
+                    continue;
                 }
                 let at = frame(clip.at);
                 let first = origin.saturating_sub(at) / stride * stride;
@@ -106,7 +137,7 @@ impl Editor {
                     start: clip.start,
                 });
             }
-            let _ = tx.send(result);
+            let _ = tx.send((result, waves));
         });
     }
     pub fn stride(&self) -> u64 {

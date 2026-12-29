@@ -154,7 +154,12 @@ impl Editor {
                         "\u{e8fd}"
                     },
                 );
-                put(0, rect(m, 113, 180 + d, 34), "Importar vídeo", "\u{e710}");
+                put(
+                    0,
+                    rect(m, 113, 180 + d, 34),
+                    "Importar vídeo o audio",
+                    "\u{e710}",
+                );
                 put(
                     15,
                     rect(m, b - 42, 180 + d, 29),
@@ -405,6 +410,23 @@ impl Editor {
         {
             return Some(i + 100);
         }
+        if (self.top()..self.height - 28).contains(&y)
+            && (27..52).contains(&((y - self.top()) % ROW))
+        {
+            let row = self.scroll + ((y - self.top()) / ROW) as usize;
+            if self
+                .clips
+                .iter()
+                .any(|v| v.track == Some(row as u8) && v.audio)
+            {
+                if (69..96).contains(&x) {
+                    return Some(94);
+                }
+                if (100..127).contains(&x) {
+                    return Some(95);
+                }
+            }
+        }
         if inside(self.transport_bar(), x, y) {
             return Some(62);
         }
@@ -429,7 +451,11 @@ impl Editor {
         let w = self.width;
         if w >= 1580 {
             let text = if self.player.playing && self.player.measured > 0 {
-                format!("{} fps visibles", self.player.measured)
+                if let Some(v) = &self.player.current {
+                    format!("{} fps  ·  {}p", self.player.measured, v.w.min(v.h))
+                } else {
+                    format!("{} fps", self.player.measured)
+                }
             } else if self.software {
                 "Direct2D · WARP".into()
             } else {
@@ -785,6 +811,34 @@ impl Editor {
                 c.center(rect(w / 2 + 4, b + 5, 184, 34), &stamp, MINT, -16);
             }
         }
+        if w >= 1790 && !self.player.playing {
+            let (t, name) = if let Some(d) = &self.drag {
+                let v = &self.clips[d.index];
+                if matches!(d.handle, Handle::Right) {
+                    (v.finish(), "Fin")
+                } else {
+                    (v.at, "Inicio")
+                }
+            } else if let Some(clip) = self
+                .clips
+                .get(self.selected)
+                .filter(|v| !v.video && self.scrub.is_none() && self.stride() != 1)
+            {
+                (clip.at, "Inicio")
+            } else if self.scrub.is_some() || self.stride() == 1 {
+                (self.player.pos, "Cursor")
+            } else {
+                (0, "")
+            };
+            if !name.is_empty() {
+                c.center(
+                    rect(w - 462, b + 6, 170, 32),
+                    &format!("{name}  ·  {t} ms"),
+                    DIM,
+                    -13,
+                );
+            }
+        }
         let z = self.zoom_bar();
         let fraction = (self.zoom as f64).ln() / (self.max_zoom().max(2) as f64).ln();
         let knob = (56. * fraction) as i32;
@@ -1048,24 +1102,7 @@ impl Editor {
                 );
             }
             if clip.audio {
-                let len = clip.peaks.len();
-                if len > 0 {
-                    for xx in ((a + 8).max(LEFT)..(end - 7).min(w)).step_by(3) {
-                        let pos = clip.start + (xx - a) as u64 * (clip.end - clip.start) / n as u64;
-                        let peak = clip.peaks
-                            [((pos * len as u64 / clip.duration()) as usize).min(len - 1)];
-                        let v = (i32::from(peak) * i32::from(clip.gain) / 660).min(if film {
-                            8
-                        } else {
-                            14
-                        });
-                        c.block(
-                            rect(xx, y + if film { 47 } else { 40 } - v, 2, 2 * v + 1),
-                            MINT,
-                            0,
-                        );
-                    }
-                }
+                self.draw_wave(c, clip, (a, end, y), film);
                 c.block(
                     rect(a + 7, y + 55 - i32::from(clip.gain) * 30 / 200, n - 14, 1),
                     GOLD,
@@ -1088,43 +1125,14 @@ impl Editor {
             if y + 42 >= h - 26 || self.clips.iter().take(i).any(|c| c.track == clip.track) {
                 continue;
             }
-            c.icon(
-                rect(19, y + 12, 36, 30),
-                if clip.video { "\u{e714}" } else { "\u{e8d6}" },
-                if self
-                    .clips
-                    .get(self.selected)
-                    .is_some_and(|c| c.track == clip.track)
-                {
-                    GOLD
-                } else {
-                    DIM
-                },
-                16,
-            );
-            c.text(
-                rect(58, y + 5, 82, 25),
-                if clip.video { "Vídeo" } else { "Audio" },
-                INK,
-                -14,
-            );
-            c.text(
-                rect(58, y + 27, 82, 24),
-                &if clip.audio {
-                    format!("{} %", clip.gain)
-                } else {
-                    format!("Pista {}", row + 1)
-                },
-                DIM,
-                13,
-            );
+            self.track_head(c, row, y);
         }
         if self.clips.is_empty() {
             let center = LEFT + (w - LEFT) / 2;
             c.icon(rect(center - 20, top + 8, 40, 31), "\u{e8e5}", GOLD, 23);
             c.center(
                 rect(center - 220, top + 40, 440, 24),
-                "Importa un vídeo para empezar",
+                "Importa vídeo o audio para empezar",
                 INK,
                 -16,
             );
@@ -1167,6 +1175,8 @@ impl Editor {
             Some(58) => "Clave anterior",
             Some(59) => "Clave siguiente",
             Some(65) => "Configura la entrada del fragmento seleccionado",
+            Some(94) => "M · Silenciar o activar toda la pista, también al exportar",
+            Some(95) => "S · Escuchar solo esta pista sin cambiar el MP4",
             Some(90..=93) => "Animación al incrustar · El ritmo de las palabras es aproximado",
             Some(3020..=3031) => "Arrastra para ajustar · Clic derecho para restablecer",
             Some(66..=69) => "Estilo de todos los subtítulos del proyecto",

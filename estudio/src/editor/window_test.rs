@@ -46,7 +46,7 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         SendMessageW(hwnd, WM_LBUTTONUP, 0, pt);
     }
 }
-pub(super) fn run(mut ui: Editor) {
+pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
     // Retain only the synthetic clips from the fixture.
     ui.layout = Default::default();
     ui.layout.manual_width = true;
@@ -231,7 +231,7 @@ pub(super) fn run(mut ui: Editor) {
         GetClientRect(hwnd, &mut r);
         assert_eq!((r.right, r.bottom), (2560, 1440));
         let snap = |file| {
-            if file != "qhd-drop.png" {
+            if !matches!(file, "qhd-drop.png" | "f060.png" | "f061.png" | "f066.png") {
                 SendMessageW(hwnd, WM_MOUSEMOVE, 0, 0);
             }
             CAPTURE.set(true);
@@ -403,6 +403,79 @@ pub(super) fn run(mut ui: Editor) {
         pump_until(|ui| ui.player.ready());
         snap("qhd-focus.png");
         SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+        APP.with(|app| {
+            let mut app = app.borrow_mut();
+            let ui = app.as_mut().unwrap();
+            ui.clips = tracks;
+            ui.notes = booki_estudio::notes::Notes {
+                sixty: true,
+                ..Default::default()
+            };
+            ui.selected = 2;
+            ui.scroll = 0;
+            ui.media_scroll = 0;
+            ui.animation = false;
+            ui.graph_open = false;
+            ui.film = Default::default();
+            ui.player = Default::default();
+            ui.zoom = 1;
+            ui.fit();
+            ui.seek(hwnd, 1000, false);
+        });
+        pump_until(|ui| {
+            ui.player.ready() && ui.film.waves.len() == 3 && !ui.film.strips.is_empty()
+        });
+        let top = APP.with(|app| app.borrow().as_ref().unwrap().top());
+        let button = |x, y| {
+            let (x, y) = point(x, y);
+            click(hwnd, x, y);
+        };
+        button(81, top + 38);
+        assert!(check(|ui| ui.clips[0].muted));
+        button(81, top + 38);
+        button(112, top + 2 * ROW + 38);
+        assert!(check(|ui| ui.solo == Some(2) && !ui.clips[0].muted));
+        pump_until(|ui| ui.player.ready());
+        snap("qhd-mix.png");
+        button(112, top + 2 * ROW + 38);
+        press(38);
+        pump_until(|ui| {
+            ui.player.ready()
+                && ui.film.pending.is_none()
+                && ui.film.strips.iter().any(|s| s.stride == 1)
+        });
+        let coordinate = |f: u64| {
+            let x = APP.with(|app| {
+                let app = app.borrow();
+                let ui = app.as_ref().unwrap();
+                ui.px(ui.notes.time(f)) + 14
+            });
+            let (x, y) = point(x, top + ROW + 16);
+            p(x, y)
+        };
+        SendMessageW(hwnd, WM_LBUTTONDOWN, 1, coordinate(60));
+        for (index, file) in [(60, "f060.png"), (61, "f061.png"), (66, "f066.png")] {
+            SendMessageW(hwnd, WM_MOUSEMOVE, 1, coordinate(index));
+            pump_until(|ui| {
+                ui.player.ready()
+                    && ui.scrub.is_some()
+                    && ui
+                        .player
+                        .current
+                        .as_ref()
+                        .is_some_and(|v| v.w == 640 && v.at == 1000)
+            });
+            assert!(check(|ui| {
+                let v = ui.player.current.as_ref().unwrap();
+                ui.player.pos == ui.notes.time(index) && v.sample(ui.player.pos) == index - 60
+            }));
+            snap(file);
+        }
+        SendMessageW(hwnd, WM_LBUTTONUP, 0, coordinate(66));
+        pump_until(|ui| ui.player.ready());
+        SendMessageW(hwnd, WM_KEYDOWN, 39, 0);
+        pump_until(|ui| ui.player.ready() && ui.player.pos == ui.notes.time(67));
+        snap("f067.png");
         SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
         assert!(check(|ui| ui.restore.is_none()));
         DestroyWindow(hwnd);

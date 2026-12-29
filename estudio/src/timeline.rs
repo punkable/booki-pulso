@@ -39,6 +39,8 @@ pub struct Clip {
     pub audio: bool,
     pub gain: u16,
     #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
     pub keys: Vec<Key>,
     pub denoise: bool,
     pub voice: bool,
@@ -118,9 +120,75 @@ impl Cover {
     }
 }
 
+fn audio_file(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| {
+        ["wav", "flac", "mp3", "m4a", "aac", "ogg", "opus"]
+            .iter()
+            .any(|e| ext.eq_ignore_ascii_case(e))
+    })
+}
 impl Clip {
+    /// Per-millisecond peak of either channel, only for a visible interval.
+    /// Stereo prevents anti-phase sources from disappearing in the envelope.
+    pub fn detail(&self, exe: &Path, from: u64, ms: u64) -> io::Result<Vec<u8>> {
+        if !self.audio || !(1..=12000).contains(&ms) || from >= self.duration {
+            return Err(invalid());
+        }
+        let out = ffmpeg(exe)?
+            .args([
+                "-nostdin",
+                "-protocol_whitelist",
+                "file",
+                "-ss",
+                &format!("{from}ms"),
+                "-i",
+            ])
+            .arg(&self.path)
+            .args([
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-t",
+                &format!("{ms}ms"),
+                "-ac",
+                "2",
+                "-ar",
+                "48000",
+                "-f",
+                "u8",
+                "-",
+            ])
+            .stdout(Stdio::piped())
+            .output()?;
+        if !out.status.success() || out.stdout.len() > ms as usize * 96 + 96 {
+            return Err(invalid());
+        }
+        Ok(out
+            .stdout
+            .chunks(96)
+            .map(|samples| samples.iter().map(|v| v.abs_diff(128)).max().unwrap_or(0))
+            .collect())
+    }
     pub fn open(exe: &Path, path: &Path, inset: bool) -> io::Result<Self> {
-        let (path, poster, audio) = Cover::read(exe, path, 192, 108)?;
+        let video = !audio_file(path);
+        let (path, poster, audio) = if video {
+            Cover::read(exe, path, 192, 108)?
+        } else {
+            let path = path.canonicalize()?;
+            let (duration, audio) = probe(exe, &path)?;
+            let duration_ms = (duration * 1000.).round() as u64;
+            if !audio || !(MIN..=86_400_000).contains(&duration_ms) {
+                return Err(invalid());
+            }
+            (
+                path,
+                Cover {
+                    pixels: vec![],
+                    duration_ms,
+                },
+                true,
+            )
+        };
         let duration = poster.duration_ms;
         Ok(Self {
             path,
@@ -133,13 +201,14 @@ impl Clip {
             at: 0,
             start: 0,
             end: duration,
-            video: true,
+            video,
+            muted: false,
             audio,
             gain: 100,
             keys: vec![],
             denoise: false,
             voice: false,
-            inset,
+            inset: inset && video,
             peaks: Default::default(),
             poster: poster.pixels.into(),
         })
@@ -158,7 +227,11 @@ impl Clip {
 
         format!(
             "asetpts=PTS-STARTPTS,aresample=48000,{noise}{voice}volume={:.2}",
-            f32::from(self.gain) / 100.
+            if self.muted {
+                0.
+            } else {
+                f32::from(self.gain) / 100.
+            }
         )
     }
     /// A user-requested comparison of the first four seconds after the trim.
@@ -716,11 +789,13 @@ pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, 
         {
             return Err(invalid());
         }
-        if !c.path.extension().is_some_and(|v| {
-            ["mp4", "mov", "webm", "mkv"]
-                .iter()
-                .any(|e| v.eq_ignore_ascii_case(e))
-        }) {
+        if !audio_file(&c.path)
+            && !c.path.extension().is_some_and(|v| {
+                ["mp4", "mov", "webm", "mkv"]
+                    .iter()
+                    .any(|e| v.eq_ignore_ascii_case(e))
+            })
+        {
             return Err(invalid());
         }
         if c.path.is_relative() {
@@ -744,7 +819,7 @@ pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, 
             cache.insert(c.path.clone(), original);
         }
         let source = &cache[&c.path];
-        if source.duration != c.duration || c.audio && !source.audio {
+        if source.duration != c.duration || c.audio && !source.audio || c.video && !source.video {
             return Err(invalid());
         }
         c.path = source.path.clone();
@@ -792,6 +867,8 @@ impl Preview {
 pub enum View {
     Frame,
     Inspect,
+    /// A short silent cache for scrubbing over adjacent frames.
+    Jog(u64),
     Stream(u64),
 }
 pub fn preview(exe: &Path, format: Export, clips: &[Clip], at: u64) -> io::Result<Preview> {
@@ -815,6 +892,7 @@ pub fn project_preview(
     grade: Grade,
 ) -> io::Result<Preview> {
     let (rate, long, limit, still) = match view {
+        View::Jog(rate @ (30 | 60)) => (rate, 640, 200, false),
         View::Frame => (RATE, 384, 41, true),
         View::Inspect => (RATE, 1280, 41, true),
         View::Stream(rate @ (30 | 60)) => (rate, 480, 1000, false),
@@ -842,7 +920,18 @@ pub fn project_preview(
         accel: true,
     };
     let decode = |pass: Pass| -> io::Result<Preview> {
-        let (mut cmd, audio) = compose(exe, format, clips, (w, h), pass)?;
+        let mut silent = Vec::new();
+        let inputs = if matches!(view, View::Jog(_)) {
+            for clip in clips.iter().filter(|c| c.video) {
+                let mut clip = clip.clone();
+                clip.audio = false;
+                silent.push(clip);
+            }
+            &silent[..]
+        } else {
+            clips
+        };
+        let (mut cmd, audio) = compose(exe, format, inputs, (w, h), pass)?;
         let t = format!("{duration}ms");
         cmd.args([
             "-loglevel",
@@ -942,6 +1031,7 @@ mod tests {
             end: 5000,
             video: true,
             audio: true,
+            muted: false,
             gain: 100,
             keys: vec![],
             denoise: false,
