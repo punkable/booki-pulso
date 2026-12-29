@@ -1,5 +1,7 @@
 # Distribución y experiencia propuestas
 
+> Documento de diseño. Consulta el [estado de la alfa](0.1.0.md) para saber qué puedes probar hoy.
+
 ## Instalación
 
 Booki conserva las fichas de sus complementos, los mandos nativos y el protocolo de comunicación. Las pestañas Pulso y Estudio aparecen de manera independiente al activar cada complemento. Biblioteca forma parte de Pulso y permite reproducir y organizar grabaciones sin instalar Estudio. Estudio también podrá abrir archivos locales sin Pulso.
