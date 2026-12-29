@@ -169,3 +169,95 @@ fn timeline_precision() {
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "needs FFmpeg"]
+fn chroma_and_background() {
+    let exe = std::env::split_paths(&std::env::var_os("PATH").unwrap())
+        .map(|p| {
+            p.join(if cfg!(windows) {
+                "ffmpeg.exe"
+            } else {
+                "ffmpeg"
+            })
+        })
+        .find(|p| p.is_file())
+        .unwrap()
+        .canonicalize()
+        .unwrap();
+    let dir = booki_media::folder(&std::env::temp_dir(), "keying").unwrap();
+    let format = Export {
+        aspect: Aspect::Landscape,
+        resolution: Resolution::FullHd,
+        frame: Frame::FitColor,
+    };
+    for ext in ["png", "jpg", "jpeg", "bmp", "webp", "mp4"] {
+        let file = dir.join(format!("Fondo verde.{ext}"));
+        let movie = ext == "mp4";
+        assert!(
+            std::process::Command::new(&exe)
+                .args([
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=c=0x00ff00:s=240x180:r=30,drawbox=x=60:y=45:w=120:h=90:c=red:t=fill",
+                    "-threads",
+                    "1",
+                    "-frames:v",
+                    if movie { "30" } else { "1" }
+                ])
+                .arg(&file)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut layer = Clip::open(&exe, &file, false).unwrap();
+        if !movie {
+            assert_eq!(layer.end, 5000);
+            assert_eq!(
+                layer.strip_at(&exe, 3000, 1, 3, 60).unwrap().len(),
+                96 * 54 * 4 * 3
+            );
+            layer.start = 2400;
+        }
+        layer.end = layer.start + 500;
+        let mut solid = Clip::solid(0x0000ff);
+        solid.end = 500;
+        let mut layers = [solid, layer];
+        let sample = |p: &Preview, percent: u32| {
+            let n = ((p.h / 2 * p.w + p.w * percent / 100) * 4) as usize;
+            <[u8; 3]>::try_from(&p.pixels[n..n + 3]).unwrap()
+        };
+        assert!(sample(&still(&exe, format, &layers, 200).unwrap(), 20)[1] > 190);
+        layers[1].chroma = 20;
+        let doc = dir.join(format!("{ext}.pulso"));
+        save_project(&doc, format, &layers).unwrap();
+        let (_, opened, _) = load_document(&exe, &doc).unwrap();
+        let verify = |p: Preview| {
+            let blue = sample(&p, 20);
+            let red = sample(&p, 50);
+            assert!(
+                blue[0] > 185 && blue[1] < 50 && red[2] > 180,
+                "{ext} {blue:?} {red:?}"
+            );
+        };
+        verify(still(&exe, format, &opened, 200).unwrap());
+        if movie || ext == "png" {
+            verify(preview(&exe, format, &opened, 0).unwrap());
+            let export = dir.join(format!("export-{ext}.mp4"));
+            render_document(&exe, &export, format, &opened, &Notes::default()).unwrap();
+            verify(
+                still(
+                    &exe,
+                    format,
+                    &[Clip::open(&exe, &export, false).unwrap()],
+                    200,
+                )
+                .unwrap(),
+            );
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -169,9 +169,20 @@ impl Editor {
                 put(
                     0,
                     rect(m, 113, 180 + d, 34),
-                    "Importar vídeo o audio",
+                    "Vídeo, foto o audio",
                     "\u{e710}",
                 );
+                let half = (154 + d) / 2;
+                put(98, rect(m, 153, half - 4, 28), "Color", "\u{e790}");
+                let label = match self.clips.get(self.selected).map(|c| c.chroma) {
+                    Some(10) => "✓ 10 %",
+                    Some(20) => "✓ 20 %",
+                    Some(30) => "✓ 30 %",
+                    Some(40) => "✓ 40 %",
+                    _ => "Croma",
+                };
+                put(99, rect(m + half, 153, 154 + d - half, 28), label, "");
+                put(96, rect(m + 156 + d, 153, 24, 28), "", "\u{e70d}");
                 put(
                     15,
                     rect(m, b - 42, 92 + d, 29),
@@ -380,7 +391,7 @@ impl Editor {
             .enumerate()
             .map(move |(n, i)| {
                 let x = m + n as i32 % cols * (w + 6);
-                let y = 158 + n as i32 / cols * (h + 6);
+                let y = 191 + n as i32 / cols * (h + 6);
                 (i, rect(x, y, w, h))
             })
             .take_while(|(_, r)| r.bottom <= self.top() - 129)
@@ -654,7 +665,7 @@ impl Editor {
                 }
             } else {
                 if self.clips.is_empty() {
-                    c.center(rect(m, 168, 180 + d, 28), "Sin clips todavía", DIM, 13);
+                    c.center(rect(m, 195, 180 + d, 28), "Arrastra archivos aquí", DIM, 13);
                 }
                 for (i, cell) in self.media_cells() {
                     let clip = &self.clips[i];

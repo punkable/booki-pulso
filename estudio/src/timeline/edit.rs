@@ -117,6 +117,17 @@ impl Clip {
     }
     pub(super) fn valid_keys(&self) -> bool {
         self.mix.valid(self.duration)
+            && self.chroma <= 85
+            && (self.chroma == 0 || self.video)
+            && self.solid.is_none_or(|rgb| {
+                rgb <= 0xffffff
+                    && self.path.as_os_str().is_empty()
+                    && self.video
+                    && !self.audio
+                    && self.duration == 86400000
+                    && self.chroma == 0
+            })
+            && (!image_file(&self.path) || (self.video && !self.audio))
             && (100..=2000).contains(&self.entry_ms)
             && self.curve.handles().0 <= 100
             && self.curve.handles().1 <= 100
@@ -164,7 +175,7 @@ impl Clip {
             if self.keys.iter().any(|k| k.alpha != 100) {
                 let opacity = self.expr(|k| k.alpha, "T");
                 filters += &format!(
-                    "format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='255*({opacity})/100',"
+                    "format=yuva420p,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='alpha(X,Y)*({opacity})/100',"
                 );
             }
             if self.keys.iter().any(|k| k.zoom != 100) {
@@ -206,6 +217,18 @@ impl Clip {
             || !(1..=64).contains(&count)
         {
             return Err(invalid());
+        }
+        if self.still_image() {
+            if self.poster.len() != 192 * 108 * 4 {
+                return Err(invalid());
+            }
+            let mut tile = Vec::with_capacity(96 * 54 * 4);
+            for row in self.poster.as_chunks::<{ 192 * 4 }>().0.iter().step_by(2) {
+                for pixel in row.as_chunks::<8>().0 {
+                    tile.extend_from_slice(&pixel[..4]);
+                }
+            }
+            return Ok(tile.repeat(count));
         }
         let mut cmd = ffmpeg(exe)?;
         cmd.args([

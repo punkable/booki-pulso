@@ -30,6 +30,7 @@ use windows_sys::Win32::{
 const LEFT: i32 = 142;
 mod curves;
 mod film;
+mod imports;
 mod layout;
 mod library;
 mod output;
@@ -77,7 +78,7 @@ fn choose_kind(
     } else if save {
         "MP4\0*.mp4\0"
     } else {
-        "Vídeo y audio\0*.mp4;*.mkv;*.webm;*.mov;*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0Audio\0*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0"
+        "Vídeo, foto y audio\0*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.mp4;*.mkv;*.webm;*.mov;*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0Fotos\0*.png;*.jpg;*.jpeg;*.bmp;*.webp\0Vídeo\0*.mp4;*.mkv;*.webm;*.mov\0Audio\0*.wav;*.flac;*.mp3;*.m4a;*.aac;*.ogg;*.opus\0"
     });
     let ext = wide(if subtitle && project {
         "cube"
@@ -129,6 +130,7 @@ struct Drag {
     handle: Handle,
 }
 enum Done {
+    Dropped(Vec<Clip>),
     Clip(Clip),
     Saved,
     Played,
@@ -315,6 +317,19 @@ impl Editor {
             .is_some_and(|c| c.load(Ordering::Relaxed));
         match result {
             _ if cancelled => self.status = "Transcripción cancelada. Se conservan tus subtítulos.",
+            Ok(Ok(Done::Dropped(clips))) => {
+                self.checkpoint();
+                self.player.pos = clips[0].at;
+                self.clips.extend(clips);
+                self.selected = self.clips.len() - 1;
+                self.scroll = self
+                    .clips
+                    .len()
+                    .saturating_sub(((self.height - self.top() - 30) / ROW).max(1) as usize);
+                self.fit();
+                self.seek(hwnd, self.player.pos, false);
+                self.status = "Importación lista · Una capa por archivo en el cabezal.";
+            }
             Ok(Ok(Done::Clip(clip))) => {
                 self.checkpoint();
                 self.selected = self.clips.len();
@@ -447,6 +462,12 @@ impl Editor {
             || self.scrub.is_some()
         {
             return;
+        }
+        if id == 98 {
+            return self.color_dialog(hwnd);
+        }
+        if id == 99 || id == 96 {
+            return self.chroma(hwnd, id == 96);
         }
         if id == 97 {
             self.proxies.panel = true;
@@ -702,7 +723,7 @@ impl Editor {
                     self.status = "Leyendo archivo y forma de onda…";
                     let exe = self.exe.clone();
                     let at = self.player.pos;
-                    let inset = self.clips.iter().any(|c| c.video);
+                    let inset = self.clips.iter().any(|c| c.video && c.solid.is_none());
                     self.job(hwnd, move || {
                         let mut c = Clip::open(&exe, &path, inset)?;
                         if !c.video {
@@ -1311,6 +1332,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
             ui.paint(hwnd);
             return true;
         }
+        WM_DROPFILES => ui.drop_files(hwnd, w as _),
         WM_SIZE => ui.schedule(hwnd),
         WM_KEYDOWN if w == 27 && ui.speech_cancel.is_some() => {
             if let Some(cancel) = &ui.speech_cancel {
@@ -1820,6 +1842,7 @@ pub fn open(exe: PathBuf, format: Export) -> io::Result<()> {
         if hwnd.is_null() {
             return Err(io::Error::last_os_error());
         }
+        windows_sys::Win32::UI::Shell::DragAcceptFiles(hwnd, 1);
         APP.with(|state| {
             let mut state = state.borrow_mut();
             let ui = state.as_mut().unwrap();
@@ -2153,7 +2176,17 @@ mod pictures {
             DestroyWindow(hwnd);
         }
         let tracks = precision_clips(&ui.exe, &dir);
-        window_test::run(ui, tracks);
+        let mut photo = landscape(960, 540);
+        for (i, pixel) in photo.as_chunks_mut::<4>().0.iter_mut().enumerate() {
+            let x = (i % 960) as i32 - 480;
+            let y = (i / 960) as i32 - 270;
+            if x * x + y * y > 226 * 226 {
+                *pixel = [0, 255, 0, 255];
+            }
+        }
+        let photo_path = dir.join("Atardecer.png");
+        png(photo_path.to_str().unwrap(), 960, 540, &photo);
+        window_test::run(ui, tracks, [dir.join("Reloj 60.mp4"), photo_path]);
         // A cancelled preview may still have its MP4 open on Windows.
         for attempt in 0..=100 {
             match std::fs::remove_dir_all(&dir) {

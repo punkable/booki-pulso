@@ -46,7 +46,28 @@ fn click(hwnd: HWND, x: i32, y: i32) {
         SendMessageW(hwnd, WM_LBUTTONUP, 0, pt);
     }
 }
-pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
+fn shell_drop(hwnd: HWND, paths: &[PathBuf]) {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::System::Memory::{GHND, GlobalAlloc, GlobalLock, GlobalUnlock};
+    let names: Vec<u16> = paths
+        .iter()
+        .flat_map(|p| p.as_os_str().encode_wide().chain([0]))
+        .chain([0])
+        .collect();
+    // DROPFILES with fWide=TRUE, followed by a double-NUL-terminated list.
+    unsafe {
+        let handle = GlobalAlloc(GHND, 20 + 2 * names.len());
+        assert!(!handle.is_null());
+        let data = GlobalLock(handle).cast::<u32>();
+        assert!(!data.is_null());
+        *data = 20;
+        *data.add(4) = 1;
+        std::ptr::copy_nonoverlapping(names.as_ptr(), data.add(5).cast::<u16>(), names.len());
+        GlobalUnlock(handle);
+        SendMessageW(hwnd, WM_DROPFILES, handle as usize, 0);
+    }
+}
+pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>, files: [PathBuf; 2]) {
     // Retain only the synthetic clips from the fixture.
     ui.layout = Default::default();
     ui.layout.manual_width = true;
@@ -95,6 +116,7 @@ pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
             null(),
         );
         assert!(!hwnd.is_null());
+        windows_sys::Win32::UI::Shell::DragAcceptFiles(hwnd, 1);
         UpdateWindow(hwnd);
         let mut r = RECT::default();
         GetClientRect(hwnd, &mut r);
@@ -158,7 +180,7 @@ pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
         pump_until(|ui| ui.player.ready());
         take("text.png");
         click(hwnd, 53, 84);
-        click(hwnd, 58, 177);
+        click(hwnd, 58, 214);
         click(hwnd, w - 58, 88);
         assert!(check(|ui| ui.animation && ui.selected == 0));
         click(hwnd, w - 36, 130);
@@ -524,6 +546,36 @@ pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
             |ui| ui.player.pos == ui.notes.time(ui.notes.frame(ui.player.pos))
         ));
         snap("mix-edit.png");
+        APP.with(|app| {
+            let mut state = app.borrow_mut();
+            let ui = state.as_mut().unwrap();
+            ui.notes = Notes::default();
+            ui.clips.clear();
+            ui.media_scroll = 0;
+            ui.scroll = 0;
+            ui.zoom = 1;
+            ui.selected = 0;
+            ui.player = Default::default();
+            ui.film = Default::default();
+            ui.fit();
+            ui.background(hwnd, 0x152341);
+        });
+        shell_drop(hwnd, &files);
+        pump_until(|ui| ui.job.is_none());
+        assert!(check(|ui| ui.clips.len() == 3
+            && !ui.clips[1].still_image()
+            && ui.clips[2].still_image()
+            && ui.clips[2].track == Some(2)));
+        APP.with(|app| app.borrow_mut().as_mut().unwrap().action(hwnd, 1));
+        assert!(check(|ui| ui.clips.len() == 1));
+        shell_drop(hwnd, &files[1..]);
+        pump_until(|ui| ui.job.is_none() && ui.player.ready());
+        assert!(check(|ui| ui.clips.len() == 2 && ui.selected == 1));
+        snap("green.png");
+        press(99);
+        assert!(check(|ui| ui.clips[1].chroma == 20));
+        pump_until(|ui| ui.player.ready());
+        snap("keyed.png");
         SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
         assert!(check(|ui| ui.restore.is_none()));
         DestroyWindow(hwnd);

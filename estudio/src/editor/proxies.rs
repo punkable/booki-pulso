@@ -41,7 +41,12 @@ impl Editor {
         let Some(dir) = storage::root().map(|d| d.join("proxies")) else {
             return;
         };
-        let clips: Vec<_> = self.clips.iter().filter(|c| c.video).cloned().collect();
+        let clips: Vec<_> = self
+            .clips
+            .iter()
+            .filter(|c| c.video && !c.still_image())
+            .cloned()
+            .collect();
         if clips.is_empty() || self.proxies.busy {
             return;
         }

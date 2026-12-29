@@ -48,6 +48,10 @@ pub struct Clip {
     pub gain: u16,
     #[serde(default, skip_serializing_if = "Mix::flat")]
     pub mix: Mix,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solid: Option<u32>,
+    #[serde(default)]
+    pub chroma: u8,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
@@ -92,13 +96,20 @@ impl Cover {
     }
     fn read(exe: &Path, path: &Path, w: i32, h: i32) -> io::Result<(PathBuf, Self, bool)> {
         let path = path.canonicalize()?;
-        let (seconds, audio) = probe(exe, &path)?;
+        let (seconds, audio) = if image_file(&path) {
+            (86400., false)
+        } else {
+            probe(exe, &path)?
+        };
         let duration = (seconds * 1000.).round() as u64;
         if !(MIN..=86_400_000).contains(&duration) {
             return Err(invalid());
         }
-        let poster = ffmpeg(exe)?
-            .args(["-nostdin", "-protocol_whitelist", "file", "-i"])
+        let mut cmd = ffmpeg(exe)?;
+        if image_file(&path) {
+            cmd.args(["-f", "image2", "-pattern_type", "none"]);
+        }
+        let poster = cmd.args(["-nostdin", "-protocol_whitelist", "file", "-i"])
             .arg(&path)
             .args([
                 "-frames:v",
@@ -130,6 +141,22 @@ impl Cover {
     }
 }
 
+fn image_file(path: &Path) -> bool {
+    path.extension().is_some_and(|v| {
+        ["png", "jpg", "jpeg", "bmp", "webp"]
+            .iter()
+            .any(|e| v.eq_ignore_ascii_case(e))
+    })
+}
+pub fn media_file(path: &Path) -> bool {
+    image_file(path)
+        || audio_file(path)
+        || path.extension().is_some_and(|v| {
+            ["mp4", "mov", "webm", "mkv"]
+                .iter()
+                .any(|e| v.eq_ignore_ascii_case(e))
+        })
+}
 fn audio_file(path: &Path) -> bool {
     path.extension().is_some_and(|ext| {
         ["wav", "flac", "mp3", "m4a", "aac", "ogg", "opus"]
@@ -199,8 +226,34 @@ impl Clip {
                 true,
             )
         };
+        let mut clip = Self::source(path, poster, video, audio, inset);
+        if clip.still_image() {
+            clip.end = 5000;
+        }
+        Ok(clip)
+    }
+    pub fn still_image(&self) -> bool {
+        self.solid.is_some() || image_file(&self.path)
+    }
+    pub fn solid(rgb: u32) -> Self {
+        let [b, g, r, _] = rgb.to_le_bytes();
+        let mut clip = Self::source(
+            PathBuf::new(),
+            Cover {
+                pixels: [b, g, r, 255].repeat(192 * 108),
+                duration_ms: 86400000,
+            },
+            true,
+            false,
+            false,
+        );
+        clip.solid = Some(rgb & 0xffffff);
+        clip.end = 5000;
+        clip
+    }
+    fn source(path: PathBuf, poster: Cover, video: bool, audio: bool, inset: bool) -> Self {
         let duration = poster.duration_ms;
-        Ok(Self {
+        Self {
             path,
             duration,
             track: None,
@@ -216,6 +269,8 @@ impl Clip {
             audio,
             gain: 100,
             mix: Mix::default(),
+            solid: None,
+            chroma: 0,
             proxy: None,
             keys: vec![],
             denoise: false,
@@ -223,7 +278,7 @@ impl Clip {
             inset: inset && video,
             peaks: Default::default(),
             poster: poster.pixels.into(),
-        })
+        }
     }
     fn filters(&self) -> String {
         let noise = if self.denoise {
@@ -285,6 +340,9 @@ impl Clip {
         Ok(out.stdout)
     }
     pub fn name(&self) -> String {
+        if let Some(rgb) = self.solid {
+            return format!("Fondo #{rgb:06X}");
+        }
         self.path
             .file_name()
             .unwrap_or_default()
@@ -575,21 +633,50 @@ fn compose(
             .proxy
             .as_ref()
             .filter(|_| !export && !still && accel && c.video);
-        if accelerate && c.video && c.end - c.start >= 500 {
-            cmd.args(["-hwaccel", "auto"]);
+        if let Some(rgb) = c.solid {
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                &format!(
+                    "color=c=0x{rgb:06x}:s={w}x{h}:r={fps}:d={}ms",
+                    c.end - c.start
+                ),
+            ]);
+        } else if c.still_image() {
+            cmd.args([
+                "-protocol_whitelist",
+                "file",
+                "-f",
+                "image2",
+                "-pattern_type",
+                "none",
+                "-loop",
+                "1",
+                "-framerate",
+                &fps.to_string(),
+                "-t",
+                &format!("{}ms", c.end - c.start),
+                "-i",
+            ])
+            .arg(&c.path);
+        } else {
+            if accelerate && c.video && c.end - c.start >= 500 {
+                cmd.args(["-hwaccel", "auto"]);
+            }
+            cmd.args([
+                "-threads",
+                "2",
+                "-ss",
+                &format!("{}ms", c.start),
+                "-t",
+                &format!("{}ms", c.end - c.start),
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
+            .arg(proxy.unwrap_or(&c.path));
         }
-        cmd.args([
-            "-threads",
-            "2",
-            "-ss",
-            &format!("{}ms", c.start),
-            "-t",
-            &format!("{}ms", c.end - c.start),
-            "-protocol_whitelist",
-            "file",
-            "-i",
-        ])
-        .arg(proxy.unwrap_or(&c.path));
         let audio_input = if c.audio && proxy.is_some() {
             index += 1;
             cmd.args([
@@ -615,6 +702,10 @@ fn compose(
                     (w / 3) & !1,
                     (h / 3) & !1
                 )
+            } else if c.chroma > 0 || c.still_image() {
+                format!(
+                    "[{i}:v:0]scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1,format=yuva420p[base{i}]"
+                )
             } else {
                 format
                     .filter_size(w, h)
@@ -627,6 +718,15 @@ fn compose(
             };
             let margin = 32 * w / format.size().0;
             let (mut filters, mut pos) = c.transform(margin);
+            if c.chroma > 0 {
+                filters.insert_str(
+                    0,
+                    &format!(
+                        "format=yuva420p,chromakey=0x00ff00:0.{:02}:0.055,",
+                        c.chroma
+                    ),
+                );
+            }
             if elapsed < transition && c.entry != Entry::Cut {
                 match c.entry {
                     Entry::Fade | Entry::Dissolve => {
@@ -827,13 +927,11 @@ pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, 
         {
             return Err(invalid());
         }
-        if !audio_file(&c.path)
-            && !c.path.extension().is_some_and(|v| {
-                ["mp4", "mov", "webm", "mkv"]
-                    .iter()
-                    .any(|e| v.eq_ignore_ascii_case(e))
-            })
-        {
+        if let Some(rgb) = c.solid {
+            c.poster = Clip::solid(rgb).poster;
+            continue;
+        }
+        if !media_file(&c.path) {
             return Err(invalid());
         }
         if c.path.is_relative() {
@@ -1074,6 +1172,8 @@ mod tests {
             muted: false,
             gain: 100,
             mix: Mix::default(),
+            solid: None,
+            chroma: 0,
             proxy: None,
             keys: vec![],
             denoise: false,

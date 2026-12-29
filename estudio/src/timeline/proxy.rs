@@ -12,7 +12,7 @@ pub struct Proxy {
     size: u64,
 }
 fn key(c: &Clip) -> io::Result<u64> {
-    if !c.video {
+    if !c.video || c.still_image() {
         return Err(invalid());
     }
     let meta = c.path.metadata()?;
