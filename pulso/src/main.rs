@@ -8,13 +8,71 @@ mod windows;
 use booki_media::{ffmpeg, folder, publish, run, stamp};
 use std::{
     env, fs,
-    io::{self, BufRead, Write},
+    io::{self, BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, Stdio},
     sync::mpsc::{self, Sender},
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+// Only closed protocol codes cross the pipe. FFmpeg diagnostics may contain
+// private paths, so classify a bounded prefix locally and discard the rest.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Fault {
+    Folder,
+    Display,
+    Window,
+    Audio,
+    Encoder,
+    Ffmpeg,
+    Save,
+    Start,
+}
+impl Fault {
+    fn code(self) -> &'static str {
+        match self {
+            Self::Folder => "FOLDER",
+            Self::Display => "DISPLAY",
+            Self::Window => "WINDOW",
+            Self::Audio => "AUDIO",
+            Self::Encoder => "ENCODER",
+            Self::Ffmpeg => "FFMPEG",
+            Self::Save => "SAVE",
+            Self::Start => "START",
+        }
+    }
+}
+impl From<io::Error> for Fault {
+    fn from(_: io::Error) -> Self {
+        Self::Start
+    }
+}
+fn classify(mut stderr: impl Read, fallback: Fault) -> Fault {
+    let mut prefix = Vec::new();
+    let _ = stderr.by_ref().take(8192).read_to_end(&mut prefix);
+    let _ = io::copy(&mut stderr, &mut io::sink());
+    let msg = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
+    if [
+        "permission denied",
+        "no space left",
+        "error opening output",
+        "read-only file",
+    ]
+    .iter()
+    .any(|s| msg.contains(s))
+    {
+        Fault::Folder
+    } else if msg.contains("encoder")
+        || msg.contains("nvenc")
+        || msg.contains("_qsv")
+        || msg.contains("_amf")
+    {
+        Fault::Encoder
+    } else {
+        fallback
+    }
+}
 
 struct Audio {
     stop: Sender<()>,
@@ -33,6 +91,9 @@ impl Drop for Segment {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+        for a in self.audio.drain(..) {
+            let _ = a.worker.join();
+        }
     }
 }
 struct Recorder {
@@ -40,7 +101,6 @@ struct Recorder {
     work: PathBuf,
     #[cfg(windows)]
     target: Option<picker::Target>,
-    #[cfg(windows)]
     wgc: bool,
     label: &'static str,
     source: Option<(i32, i32)>,
@@ -58,42 +118,91 @@ struct Recorder {
 fn error() -> io::Error {
     io::Error::other("recorder failed")
 }
-fn capture_filter(id: usize, fps: &str, width: u32, height: &str) -> io::Result<String> {
+fn capture_filter(
+    monitor: bool,
+    id: usize,
+    fps: &str,
+    width: u32,
+    height: &str,
+) -> io::Result<String> {
     if id == 0 || !matches!(fps, "30" | "60") || !matches!(height, "1080" | "1440") {
         return Err(error());
     }
     // New FFmpeg versions duplicate static frames by default. The pinned build
     // only emits compositor updates, so this mode is opt-in for moving content.
+    let key = if monitor { "hmonitor" } else { "hwnd" };
     Ok(format!(
-        "gfxcapture=hwnd={id}:max_framerate={fps}:width={width}:height={height}:resize_mode=scale_aspect,hwdownload,format=bgra,fps={fps},format=yuv420p"
+        "gfxcapture={key}={id}:max_framerate={fps}:width={width}:height={height}:resize_mode=scale_aspect,hwdownload,format=bgra,fps={fps},format=yuv420p"
     ))
 }
 impl Recorder {
-    fn start(&mut self) -> io::Result<()> {
+    // Never concatenate unlike codecs. A fresh take can switch to CPU, a
+    // resumed take keeps its original encoder and previous segments intact.
+    fn start(&mut self) -> Result<(), Fault> {
+        loop {
+            let result = self.attempt();
+            if result.is_ok() {
+                return result;
+            }
+            // The segment owner has stopped FFmpeg and joined both writers.
+            // Only remove scratch files for this unacknowledged start.
+            for name in ["capture.mkv", "mic.pcm", "system.pcm"] {
+                if let Err(e) = fs::remove_file(self.work.join(name))
+                    && e.kind() != io::ErrorKind::NotFound
+                {
+                    return Err(Fault::Folder);
+                }
+            }
+            match result {
+                Err(Fault::Encoder | Fault::Display | Fault::Window)
+                    if self.segments == 0 && self.encoder.get(1) != Some(&"libx264") =>
+                {
+                    self.encoder = booki_media::live_cpu();
+                    if env::var_os("PULSO_STATUS_V1").is_some() {
+                        println!("CPU");
+                    }
+                }
+                Err(Fault::Display)
+                    if self.source.is_some() && self.label == "Pantalla" && !self.wgc =>
+                {
+                    self.wgc = true;
+                }
+                _ => return result,
+            }
+        }
+    }
+    fn attempt(&mut self) -> Result<(), Fault> {
         if self.segments == 0 {
             self.when = stamp()
         }
         let raw = self.work.join("capture.mkv");
-        let mut cmd = ffmpeg(&self.exe)?;
+        let mut cmd = ffmpeg(&self.exe).map_err(|_| Fault::Ffmpeg)?;
         let width = if self.height == "1440" { 2560 } else { 1920 };
         #[cfg(windows)]
-        let graphics = self.target.filter(|_| self.wgc).map(|t| t.id);
+        let graphics = match (self.target, self.source) {
+            (Some(target), _) => {
+                target.size().ok_or(Fault::Window)?;
+                self.wgc.then_some((false, target.id))
+            }
+            (None, Some(_)) => {
+                let (handle, size) = windows::primary().map_err(|_| Fault::Display)?;
+                self.source = Some(size);
+                self.wgc.then_some((true, handle))
+            }
+            (None, None) => None,
+        };
         #[cfg(not(windows))]
-        let graphics: Option<usize> = None;
-        #[cfg(windows)]
-        if self.target.is_some_and(|t| t.size().is_none()) {
-            return Err(error());
-        }
-        if let Some(id) = graphics {
+        let graphics: Option<(bool, usize)> = None;
+        if let Some((monitor, id)) = graphics {
             cmd.args([
                 "-filter_complex",
-                &capture_filter(id, &self.fps, width, &self.height)?,
+                &capture_filter(monitor, id, &self.fps, width, &self.height)?,
             ]);
         } else if let Some((w, h)) = self.source {
             #[cfg(windows)]
             let (w, h, input) = match self.target {
                 Some(target) => {
-                    let (w, h) = target.size().ok_or_else(error)?;
+                    let (w, h) = target.size().ok_or(Fault::Window)?;
                     (w, h, format!("hwnd=0x{:x}", target.id))
                 }
                 None => (w, h, "desktop".into()),
@@ -151,15 +260,43 @@ impl Recorder {
                 "-g",
                 &self.fps,
             ])
+            .args(["-stats_period", "0.15", "-progress", "pipe:1"])
             .arg(&raw)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
             .stdin(Stdio::piped());
         let start = Instant::now();
-        #[cfg_attr(not(windows), allow(unused_mut))]
         let mut part = Segment {
-            child: cmd.spawn()?,
+            child: cmd.spawn().map_err(|_| Fault::Ffmpeg)?,
             raw,
             audio: vec![],
         };
+        let fallback = match self.label {
+            "Ventana" => Fault::Window,
+            "Pantalla" if self.source.is_some() => Fault::Display,
+            _ => Fault::Encoder,
+        };
+        let stderr = part.child.stderr.take().ok_or(Fault::Ffmpeg)?;
+        let diagnosis = thread::spawn(move || classify(stderr, fallback));
+        // A Matroska header alone doesn't prove a frame was encoded.
+        let progress = part.child.stdout.take().ok_or(Fault::Ffmpeg)?;
+        let (tx, frames) = mpsc::sync_channel(1);
+        thread::spawn(move || {
+            let mut stream = BufReader::new(progress);
+            let mut line = String::new();
+            while stream.read_line(&mut line).is_ok_and(|n| n != 0) {
+                if line
+                    .strip_prefix("frame=")
+                    .and_then(|n| n.trim().parse::<u64>().ok())
+                    .is_some_and(|n| n > 0)
+                {
+                    let _ = tx.send(());
+                    break;
+                }
+                line.clear();
+            }
+            let _ = io::copy(&mut stream, &mut io::sink());
+        });
         #[cfg(windows)]
         if self.source.is_some() && self.sound != "silent" {
             for mic in [false, true] {
@@ -167,20 +304,25 @@ impl Recorder {
                     continue;
                 }
                 let path = self.work.join(if mic { "mic.pcm" } else { "system.pcm" });
-                let file = fs::File::create_new(&path)?;
+                let file = fs::File::create_new(&path).map_err(|_| Fault::Folder)?;
                 let (stop, rx) = mpsc::channel();
                 let worker = thread::spawn(move || windows::capture(file, mic, rx, start).is_ok());
                 part.audio.push(Audio { stop, worker, path });
             }
         }
-        while part.raw.metadata().map_or(true, |m| m.len() == 0) {
-            if part.child.try_wait()?.is_some()
-                || start.elapsed() > Duration::from_secs(12)
-                || part.audio.iter().any(|a| a.worker.is_finished())
-            {
-                return Err(error());
+        loop {
+            if part.child.try_wait()?.is_some() {
+                return Err(diagnosis.join().unwrap_or(fallback));
             }
-            thread::sleep(Duration::from_millis(40));
+            if part.audio.iter().any(|a| a.worker.is_finished()) {
+                return Err(Fault::Audio);
+            }
+            if start.elapsed() > Duration::from_secs(12) {
+                return Err(fallback);
+            }
+            if frames.recv_timeout(Duration::from_millis(40)).is_ok() {
+                break;
+            }
         }
         self.part = Some(part);
         Ok(())
@@ -320,14 +462,15 @@ impl Recorder {
         Ok(())
     }
 }
-fn worker() -> io::Result<()> {
+fn worker() -> Result<(), Fault> {
     let mut args = env::args_os().skip(1);
     let mode = args.next().ok_or_else(error)?;
     #[cfg(windows)]
     match mode.to_str() {
-        Some("--devices") => return windows::list().map_err(|_| error()),
+        Some("--devices") => return windows::list().map_err(|_| Fault::Audio),
         Some("--levels" | "--listen") => {
-            return windows::test(args.next().is_some_and(|v| v == "mix"), mode == "--listen");
+            return windows::test(args.next().is_some_and(|v| v == "mix"), mode == "--listen")
+                .map_err(|_| Fault::Audio);
         }
         _ => {}
     }
@@ -346,13 +489,14 @@ fn worker() -> io::Result<()> {
         || !matches!(sound.as_str(), "pc" | "mix" | "silent")
         || !root.is_absolute()
     {
-        return Err(error());
+        return Err(Fault::Start);
     }
+    ffmpeg(&exe).map_err(|_| Fault::Ffmpeg)?;
     let source = match mode.to_str() {
         Some("--test-pattern" | "--practice") => None,
         #[cfg(windows)]
-        Some("--primary" | "--window") => Some(windows::prepare()?),
-        _ => return Err(error()),
+        Some("--primary" | "--window") => Some(windows::prepare().map_err(|_| Fault::Display)?),
+        _ => return Err(Fault::Start),
     };
     #[cfg(windows)]
     let (target, wgc) = if mode == "--window" {
@@ -366,7 +510,7 @@ fn worker() -> io::Result<()> {
                     .iter()
                     .all(|k| text.contains(k))
             });
-        match picker::choose(&fps, &height, &sound, available)? {
+        match picker::choose(&fps, &height, &sound, available).map_err(|_| Fault::Window)? {
             Some((choice, wgc)) => (Some(choice), wgc),
             None => {
                 println!("CANCELLED");
@@ -389,8 +533,8 @@ fn worker() -> io::Result<()> {
     } else {
         root
     };
-    let dir = folder(&root, &format!("{label} {when}"))?;
-    let work = folder(&dir, ".pulso")?;
+    let dir = folder(&root, &format!("{label} {when}")).map_err(|_| Fault::Folder)?;
+    let work = folder(&dir, ".pulso").map_err(|_| Fault::Folder)?;
     let encoder = booki_media::encoder(
         &exe,
         if height == "1440" {
@@ -411,6 +555,8 @@ fn worker() -> io::Result<()> {
         target,
         #[cfg(windows)]
         wgc,
+        #[cfg(not(windows))]
+        wgc: false,
         fps,
         height,
         sound,
@@ -427,13 +573,17 @@ fn worker() -> io::Result<()> {
             }
         }
     });
-    r.start()?;
+    if let Err(failure) = r.start() {
+        let _ = fs::remove_dir(&r.work);
+        let _ = fs::remove_dir(dir);
+        return Err(failure);
+    }
     println!("RECORDING");
     loop {
         #[cfg(windows)]
         if r.target.is_some_and(|t| t.size().is_none()) {
             if r.part.is_some() || r.segments > 0 {
-                r.save()?;
+                r.save().map_err(|_| Fault::Save)?;
             }
             let _ = fs::remove_dir(&r.work);
             println!("INTERRUPTED");
@@ -446,15 +596,15 @@ fn worker() -> io::Result<()> {
                 if let Some(part) = r.part.as_mut() {
                     if let Some(status) = part.child.try_wait()? {
                         if !status.success() {
-                            return Err(error());
+                            return Err(Fault::Save);
                         }
-                        r.save()?;
+                        r.save().map_err(|_| Fault::Save)?;
                         let _ = fs::remove_dir(&r.work);
                         println!("INTERRUPTED");
                         return Ok(());
                     }
                     if part.audio.iter().any(|a| a.worker.is_finished()) {
-                        r.save()?;
+                        r.save().map_err(|_| Fault::Save)?;
                         let _ = fs::remove_dir(&r.work);
                         println!("INTERRUPTED");
                         return Ok(());
@@ -465,7 +615,7 @@ fn worker() -> io::Result<()> {
         };
         match message.as_str() {
             "PAUSE" if r.part.is_some() => {
-                r.pause()?;
+                r.pause().map_err(|_| Fault::Save)?;
                 println!("PAUSED")
             }
             "RESUME" if r.part.is_none() => {
@@ -473,11 +623,11 @@ fn worker() -> io::Result<()> {
                 println!("RECORDING")
             }
             "CUT" if r.part.is_some() || r.segments > 0 => {
-                r.save()?;
+                r.save().map_err(|_| Fault::Save)?;
                 println!("READY")
             }
             "STOP" => {
-                r.save()?;
+                r.save().map_err(|_| Fault::Save)?;
                 let _ = fs::remove_dir(r.work);
                 println!("SAVED");
                 return Ok(());
@@ -496,16 +646,42 @@ fn main() {
         println!("booki-pulso 1 {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if worker().is_err() {
-        println!("ERROR");
+    if let Err(fault) = worker() {
+        println!("ERROR {}", fault.code());
         std::process::exit(1)
     }
 }
 
 #[test]
 fn window_filter_requires_an_explicit_handle() {
-    assert!(capture_filter(0, "60", 1920, "1080").is_err());
-    let graph = capture_filter(1234, "60", 1920, "1080").unwrap();
+    assert!(capture_filter(false, 0, "60", 1920, "1080").is_err());
+    let graph = capture_filter(false, 1234, "60", 1920, "1080").unwrap();
     assert!(graph.starts_with("gfxcapture=hwnd=1234:"));
     assert!(!graph.contains("monitor") && !graph.contains("dup_frames"));
+}
+
+#[test]
+fn primary_fallback_uses_only_the_requested_monitor() {
+    assert!(capture_filter(true, 0, "30", 1920, "1080").is_err());
+    let graph = capture_filter(true, 321, "30", 1920, "1080").unwrap();
+    assert!(graph.starts_with("gfxcapture=hmonitor=321:"));
+    assert!(!graph.contains("monitor_idx") && !graph.contains("hwnd"));
+}
+#[test]
+fn diagnoses_are_closed_and_do_not_include_paths() {
+    assert_eq!(
+        classify(
+            "error opening output file private.mkv".as_bytes(),
+            Fault::Display
+        ),
+        Fault::Folder
+    );
+    assert_eq!(
+        classify("NVENC unavailable".as_bytes(), Fault::Display),
+        Fault::Encoder
+    );
+    assert_eq!(
+        classify("device unavailable".as_bytes(), Fault::Window),
+        Fault::Window
+    );
 }

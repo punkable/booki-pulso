@@ -540,7 +540,7 @@ fn preview_window_capture() {
             .status()
             .unwrap();
         println!("D3D11 device available: {}", graphics.success());
-        let graph = super::capture_filter(target.id, "30", 1920, "1080").unwrap();
+        let graph = super::capture_filter(false, target.id, "30", 1920, "1080").unwrap();
         let mut probe = std::process::Command::new("ffmpeg")
             .args([
                 "-v",

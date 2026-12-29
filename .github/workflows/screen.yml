@@ -12,14 +12,14 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Check public release
+      - name: Build Pulso
+        run: cargo build --locked --release -p booki-pulso
+      - name: Check recording of the primary monitor
         shell: pwsh
         run: |
-          Invoke-WebRequest 'https://github.com/punkable/booki-pulso/releases/download/v0.1.0/booki-pulso-windows-x64.exe' -OutFile pulso.exe
-          if ((Get-FileHash pulso.exe).Hash -ne '968b9839d7dfd65827268ec324d54cdf02735df9a5fcd824fd361b3dbdd159a3') { throw 'Unexpected binary' }
           $zip = Join-Path $env:RUNNER_TEMP media.zip
           Invoke-WebRequest 'https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-essentials_build.zip' -OutFile $zip
           if ((Get-FileHash $zip).Hash -ne '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba') { throw 'Unexpected archive' }
           Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP
           $env:PATH = "$env:RUNNER_TEMP\ffmpeg-9.0.2-essentials_build\bin;$env:PATH"
-          python tests/desktop.py (Resolve-Path pulso.exe)
+          python tests/desktop.py (Resolve-Path target/release/booki-pulso.exe)

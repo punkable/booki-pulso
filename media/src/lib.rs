@@ -186,17 +186,21 @@ pub fn encoder(exe: &Path, (w, h): (u32, u32), rate: &str, live: bool) -> Vec<&'
         }
     }
     if live {
-        vec![
-            "-c:v",
-            "libx264",
-            "-threads",
-            "4",
-            "-preset",
-            "ultrafast",
-            "-crf",
-            "20",
-        ]
+        live_cpu()
     } else {
         vec!["-c:v", "libx264", "-preset", "veryfast"]
     }
+}
+
+pub fn live_cpu() -> Vec<&'static str> {
+    vec![
+        "-c:v",
+        "libx264",
+        "-threads",
+        "4",
+        "-preset",
+        "ultrafast",
+        "-crf",
+        "20",
+    ]
 }

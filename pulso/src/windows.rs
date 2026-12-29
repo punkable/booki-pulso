@@ -7,9 +7,31 @@ use std::{
 };
 use wasapi::{DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 use windows_sys::Win32::{
+    Foundation::POINT,
+    Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTOPRIMARY, MONITORINFO, MonitorFromPoint},
     System::{JobObjects::*, Threading::GetCurrentProcess},
-    UI::{HiDpi::*, WindowsAndMessaging::*},
+    UI::HiDpi::*,
 };
+
+// A monitor handle identifies the primary display even if another display
+// comes first in enumeration order, or is positioned left of the origin.
+pub fn primary() -> io::Result<(usize, (i32, i32))> {
+    unsafe {
+        let handle = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        let mut info = MONITORINFO {
+            cbSize: size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if handle.is_null() || GetMonitorInfoW(handle, &mut info) == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let rect = info.rcMonitor;
+        if rect.left != 0 || rect.top != 0 || rect.right < 2 || rect.bottom < 2 {
+            return Err(io::Error::other("monitor unavailable"));
+        }
+        Ok((handle as usize, (rect.right, rect.bottom)))
+    }
+}
 
 pub fn prepare() -> io::Result<(i32, i32)> {
     // An unnamed, non-inheritable job is owned only by this worker. The last
@@ -30,11 +52,7 @@ pub fn prepare() -> io::Result<(i32, i32)> {
             return Err(io::Error::last_os_error());
         }
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let size = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        if size.0 <= 0 || size.1 <= 0 {
-            return Err(io::Error::other("monitor unavailable"));
-        }
-        Ok(size)
+        primary().map(|(_, size)| size)
     }
 }
 
