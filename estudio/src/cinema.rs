@@ -72,7 +72,40 @@ pub struct Grade {
     pub size: i8,
     pub lift: u8,
 }
+pub const EMPHASIS: u32 = 0xC6FF67;
 impl Grade {
+    pub fn fade_ms(&self, line: &crate::notes::Caption) -> u64 {
+        if self.motion == 1 {
+            (line.end.saturating_sub(line.at) / 3).min(160)
+        } else {
+            0
+        }
+    }
+    // Estimated timing, never claim word alignment from a plain SRT.
+    // Bound expansion in the generated ASS, skip very short or dense lines.
+    pub fn accents(&self, line: &crate::notes::Caption) -> Vec<(u64, u64, std::ops::Range<usize>)> {
+        if self.motion != 2 {
+            return vec![];
+        }
+        let words: Vec<_> = line.text.split_whitespace().take(25).collect();
+        let n = words.len() as u64;
+        let span = line.end.saturating_sub(line.at);
+        if n == 0 || n > 24 || span < 100 * n {
+            return vec![];
+        }
+        let mut cursor = 0;
+        words
+            .into_iter()
+            .enumerate()
+            .map(|(i, w)| {
+                let from = cursor + line.text[cursor..].find(w).unwrap();
+                cursor = from + w.len();
+                let time = |i: usize| line.at + span * i as u64 / n;
+                (time(i), time(i + 1), from..cursor)
+            })
+            .collect()
+    }
+
     pub fn valid(&self) -> bool {
         self.color.valid()
             && self.vignette <= 100
@@ -118,19 +151,49 @@ impl Grade {
         };
         for line in lines {
             // Never interpret pasted captions or model output as ASS commands.
-            let plain = line
-                .text
-                .replace('{', "｛")
-                .replace('}', "｝")
-                .replace('\\', "＼")
-                .replace(char::is_control, " ");
-            let _ = writeln!(
-                file,
-                "Dialogue: 0,{},{},Dialogue,,0,0,0,,{}",
-                stamp(line.at / 10),
-                stamp(line.end.div_ceil(10)),
-                plain
-            );
+            let plain = |text: &str| {
+                text.replace('{', "｛")
+                    .replace('}', "｝")
+                    .replace('\\', "＼")
+                    .replace(char::is_control, " ")
+            };
+            let mut emit = |start, end, body: String| {
+                let _ = writeln!(
+                    file,
+                    "Dialogue: 0,{},{},Dialogue,,0,0,0,,{}",
+                    stamp(start),
+                    stamp(end),
+                    body
+                );
+            };
+            let mark = self.accents(line);
+            if mark.is_empty() {
+                let fade = self.fade_ms(line);
+                let fx = if fade > 0 {
+                    format!("{{\\fad({fade},{fade})}}")
+                } else {
+                    String::new()
+                };
+                emit(line.at / 10, line.end.div_ceil(10), fx + &plain(&line.text));
+            } else {
+                for (start, end, r) in mark {
+                    let body = format!(
+                        "{}{{\\1c&H{EMPHASIS:06X}&}}{}{{\\1c&H{ink:06X}&}}{}",
+                        plain(&line.text[..r.start]),
+                        plain(&line.text[r.clone()]),
+                        plain(&line.text[r.end..])
+                    );
+                    emit(
+                        start / 10,
+                        if end == line.end {
+                            end.div_ceil(10)
+                        } else {
+                            end / 10
+                        },
+                        body,
+                    );
+                }
+            }
         }
         file
     }
@@ -138,6 +201,26 @@ impl Grade {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn accent_ranges_survive_unicode_and_do_not_interpret_commands() {
+        let mut g = Grade {
+            motion: 2,
+            ..Default::default()
+        };
+        let c = crate::notes::Caption {
+            at: 10,
+            end: 991,
+            text: "Árbol 🎬  🎬 {\\pos}".into(),
+        };
+        let v = g.accents(&c);
+        assert_eq!(v.len(), 4);
+        assert_eq!(&c.text[v[2].2.clone()], "🎬");
+        let ass = g.ass(1920, 1080, std::slice::from_ref(&c));
+        assert_eq!(ass.matches("Dialogue: 0,").count(), 4);
+        assert!(!ass.contains("\\pos"));
+        g.motion = 1;
+        assert!(g.ass(1920, 1080, &[c]).contains("\\fad(160,160)"));
+    }
     #[test]
     fn caption_text_cannot_override_style() {
         let grade = Grade {

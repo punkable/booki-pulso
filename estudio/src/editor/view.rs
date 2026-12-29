@@ -809,7 +809,7 @@ impl Editor {
                 label,
                 glyph,
             } = button;
-            if id >= 3000 || (65..=89).contains(&id) {
+            if id >= 3000 || (65..=93).contains(&id) {
                 continue;
             }
             let disabled = matches!(id, 1) && self.undo.is_empty()
@@ -1154,8 +1154,6 @@ impl Editor {
             Some(3009) => {
                 "Comparar la corrección de color sin alterar la textura ni el archivo final"
             }
-            Some(3020..=3028) => "Arrastra para ajustar la imagen. Esc cancela el cambio.",
-            Some(3029..=3031) => "Arrastra y suelta para recalcular la textura.",
             Some(18) => "Clips del montaje · Pulsa una miniatura para localizar el fragmento",
             Some(19) => "Revisar el texto y saltar al inicio de cada frase",
             Some(28) => "OpenCode Go · Enviar solo el audio elegido tras tu confirmación",
@@ -1167,6 +1165,8 @@ impl Editor {
             Some(58) => "Clave anterior",
             Some(59) => "Clave siguiente",
             Some(65) => "Configura la entrada del fragmento seleccionado",
+            Some(90..=93) => "Animación al incrustar · El ritmo de las palabras es aproximado",
+            Some(3020..=3031) => "Arrastra para ajustar · Clic derecho para restablecer",
             Some(66..=69) => "Estilo de todos los subtítulos del proyecto",
             Some(70..=73) => "Ajustar el tamaño o la altura del texto",
             Some(74..=77) => "Textura de luminancia aplicada al vídeo antes de los subtítulos",
@@ -1255,6 +1255,36 @@ impl Editor {
             13,
         );
         if let Some(lib) = &self.library {
+            if let Some((x, y)) = lib.drag {
+                let valid = (LEFT..w).contains(&x) && (self.top()..h - 28).contains(&y);
+                let at =
+                    self.notes
+                        .time(self.notes.frame(
+                            self.origin() + ((x - LEFT).max(0) as f64 / self.scale()) as u64,
+                        ))
+                        .min(length(&self.clips));
+                let tag = rect(
+                    (x - 104).clamp(0, (w - 208).max(0)),
+                    (y - 56).max(0),
+                    208,
+                    37,
+                );
+                if valid {
+                    c.block(
+                        rect(self.px(at), self.top(), 2, h - self.top() - 28),
+                        GOLD,
+                        1,
+                    );
+                }
+                c.block(tag, if valid { GOLD } else { CARD }, 9);
+                let s = if valid {
+                    format!("Nueva capa  ·  {:.2} s", at as f64 / 1000.)
+                } else {
+                    "Suelta en la secuencia".into()
+                };
+                c.center(tag, &s, if valid { BG } else { INK }, -13);
+                return;
+            }
             c.tint(rect(0, 0, w, h), 0, 0, 0.6);
             lib.draw(c, w, h);
         }

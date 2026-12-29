@@ -253,6 +253,17 @@ impl Canvas<'_> {
 
 impl Canvas<'_> {
     pub fn subtitle(self, r: RECT, s: &str, face: booki_estudio::cinema::Type, em: i32) {
+        self.subtitle_fx(r, s, face, em, 1., None)
+    }
+    pub fn subtitle_fx(
+        self,
+        r: RECT,
+        s: &str,
+        face: booki_estudio::cinema::Type,
+        em: i32,
+        alpha: f32,
+        word: Option<std::ops::Range<usize>>,
+    ) {
         let Ok(layout) = self
             .0
             .fonts
@@ -273,7 +284,7 @@ impl Canvas<'_> {
                         ),
                         0,
                         4,
-                        0.84,
+                        0.84 * alpha,
                     );
                 }
             }
@@ -282,16 +293,42 @@ impl Canvas<'_> {
                 self.0.on.DrawTextLayout(
                     pt(r.left as f32 + dx * edge, r.top as f32 + dy * edge),
                     &layout,
-                    self.color(0, 0.5),
+                    self.color(0, 0.5 * alpha),
                     D2D1_DRAW_TEXT_OPTIONS_CLIP,
                 );
             }
+            let accent = word.and_then(|r| {
+                let span = DWRITE_TEXT_RANGE {
+                    startPosition: s[..r.start].encode_utf16().count() as u32,
+                    length: s[r].encode_utf16().count() as u32,
+                };
+                let [red, green, blue, _] = booki_estudio::cinema::EMPHASIS.to_le_bytes();
+                let brush = self
+                    .0
+                    .on
+                    .CreateSolidColorBrush(
+                        &D2D1_COLOR_F {
+                            r: red as f32 / 255.,
+                            g: green as f32 / 255.,
+                            b: blue as f32 / 255.,
+                            a: alpha,
+                        },
+                        None,
+                    )
+                    .ok()?;
+                layout.SetDrawingEffect(&brush, span).ok()?;
+                Some(span)
+            });
             self.0.on.DrawTextLayout(
                 pt(r.left as f32, r.top as f32),
                 &layout,
-                self.color(face.ink(), 1.),
+                self.color(face.ink(), alpha),
                 D2D1_DRAW_TEXT_OPTIONS_CLIP,
             );
+            // Layouts are shared with future frames. Restore the plain brush.
+            if let Some(span) = accent {
+                let _ = layout.SetDrawingEffect(None, span);
+            }
         }
     }
 }

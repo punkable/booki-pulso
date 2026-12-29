@@ -19,9 +19,11 @@ const LABELS: [&str; 12] = [
     "Grano",
 ];
 const RGB: [u32; 3] = [0x8b87ff, 0xb9eb82, 0xffad82];
+type Looks = (std::sync::Arc<Vec<u8>>, [Vec<u8>; 4]);
 #[derive(Default)]
 pub(super) struct Grading {
     pub open: bool,
+    looks: std::cell::RefCell<Option<Looks>>,
     pub compare: bool,
     pub tab: usize,
     pub drag: Option<(usize, Grade)>,
@@ -152,6 +154,23 @@ impl Editor {
                 self.seek(hwnd, self.player.pos, false)
             }
             _ => {}
+        }
+    }
+    pub fn reset_grade(&mut self, hwnd: HWND, k: usize) {
+        if self.clips.is_empty() || val(&self.notes.grade, k) == 0 {
+            return;
+        }
+        self.checkpoint();
+        self.grade.compare = false;
+        let g = &mut self.notes.grade;
+        match k {
+            9 => g.vignette = 0,
+            10 => g.glow = 0,
+            11 => g.grain = 0,
+            _ => g.color.adjust[k] = 0,
+        }
+        if k >= 9 {
+            self.seek(hwnd, self.player.pos, false)
         }
     }
     pub fn move_grade(&mut self, x: i32) {
@@ -321,17 +340,31 @@ impl Editor {
                 3004..=3007 => {
                     if tall && let Some(clip) = image {
                         let preview = rect(r.left + 4, r.top + 4, rw - 8, rh - 29);
-                        let mut data = clip.poster.as_ref().clone();
-                        let look = Color {
-                            adjust: PRESETS[id - 3003],
-                            ..Default::default()
-                        };
-                        for px in data.as_chunks_mut::<4>().0 {
-                            let [r, g, b] =
-                                look.rgb([px[2], px[1], px[0]].map(|v| v as f32 / 255.));
-                            px[..3].copy_from_slice(&[b, g, r])
+                        let mut cache = self.grade.looks.borrow_mut();
+                        if cache
+                            .as_ref()
+                            .is_none_or(|(poster, _)| !std::sync::Arc::ptr_eq(poster, &clip.poster))
+                        {
+                            *cache = Some((
+                                clip.poster.clone(),
+                                std::array::from_fn(|i| {
+                                    let mut data = clip.poster.as_ref().clone();
+                                    let look = Color {
+                                        adjust: PRESETS[i + 1],
+                                        ..Default::default()
+                                    };
+                                    for px in data.as_chunks_mut::<4>().0 {
+                                        let [r, g, b] = look
+                                            .rgb([px[2], px[1], px[0]].map(|v| v as f32 / 255.));
+                                        px[..3].copy_from_slice(&[b, g, r])
+                                    }
+                                    data
+                                }),
+                            ));
                         }
-                        c.image(preview, &data, 192, 108);
+                        if let Some((_, looks)) = cache.as_ref() {
+                            c.image(preview, &looks[id - 3004], 192, 108);
+                        }
                         title.top = r.bottom - 25;
                     }
                     NAMES[id - 3003]

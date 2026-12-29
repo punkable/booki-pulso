@@ -8,16 +8,37 @@ struct Take {
     path: PathBuf,
     title: String,
     key: String,
+    star: String,
+    favorite: bool,
 }
 impl Take {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, stars: &std::collections::HashSet<String>) -> Self {
         let title = path
             .file_stem()
             .unwrap_or_default()
             .to_string_lossy()
             .into_owned();
-        let key = title.to_lowercase();
-        Self { title, key, path }
+        let key = format!(
+            "{} {}",
+            title,
+            path.parent()
+                .and_then(Path::file_name)
+                .unwrap_or_default()
+                .to_string_lossy()
+        )
+        .to_lowercase();
+        // Local markers never contain or resolve file paths.
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        path.hash(&mut hash);
+        let star = format!("{:016x}.star", hash.finish());
+        Self {
+            title,
+            key,
+            path,
+            favorite: stars.contains(&star),
+            star,
+        }
     }
 }
 struct Page {
@@ -33,6 +54,11 @@ pub(super) struct Library {
     pending: Option<Receiver<Event>>,
     query: String,
     names: bool,
+    starred: bool,
+    session: Option<PathBuf>,
+    warning: bool,
+    pub anchor: Option<(i32, i32)>,
+    pub drag: Option<(i32, i32)>,
     pub hot: Option<usize>,
 }
 enum Event {
@@ -52,7 +78,18 @@ impl Library {
             let Some(dir) = root.filter(|p| p.is_absolute()) else {
                 return;
             };
-            let takes = storage::takes(&dir).into_iter().map(Take::new).collect();
+            let stars = storage::root()
+                .and_then(|p| std::fs::read_dir(p.join("favorites")).ok())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .take(20000)
+                .map(|f| f.file_name().to_string_lossy().into_owned())
+                .collect();
+            let takes = storage::takes(&dir)
+                .into_iter()
+                .map(|p| Take::new(p, &stars))
+                .collect();
             if tx.send(Event::Paths(takes)).is_err() {
                 return;
             }
@@ -81,6 +118,11 @@ impl Library {
             pending: Some(rx),
             query: String::new(),
             names: false,
+            starred: false,
+            session: None,
+            warning: false,
+            anchor: None,
+            drag: None,
             hot: None,
         }
     }
@@ -123,7 +165,12 @@ impl Library {
     fn refresh(&mut self, hwnd: HWND) {
         let filter = self.query.to_lowercase();
         self.filtered = (0..self.items.len())
-            .filter(|&i| self.items[i].key.contains(&filter))
+            .filter(|&i| {
+                self.items[i].key.contains(&filter)
+                    && (!self.starred || self.items[i].favorite)
+                    && (self.session.is_none()
+                        || self.items[i].path.parent() == self.session.as_deref())
+            })
             .collect();
         if self.names {
             self.filtered
@@ -151,7 +198,7 @@ impl Library {
             KillTimer(hwnd, 8);
         }
     }
-    fn boxes(w: i32, h: i32) -> [RECT; 12] {
+    pub(super) fn boxes(w: i32, h: i32) -> [RECT; 15] {
         let r = area(w, h);
         let (x, y) = (r.left + 26, r.top + 111);
         let width = (r.right - r.left - 88) / 4;
@@ -162,6 +209,9 @@ impl Library {
             8 => rect(r.right - 66, r.bottom - 52, 40, 34),
             9 => rect(r.right - 26 - width, r.bottom - 111, width, 41),
             10 => rect(r.right - 235, r.top + 17, 150, 34),
+            12 => rect(r.right - 390, r.top + 17, 144, 34),
+            13 => rect(r.right - 531, r.top + 17, 130, 34),
+            14 => rect(r.right - 72, r.top + 120, 32, 29),
             11 => rect(r.right - 64, r.top + 64, 38, 32),
             _ => rect(
                 x + (width + 12) * (i % 3) as i32,
@@ -217,7 +267,7 @@ impl Library {
         c.icon(rect(x, y + 15, 27, 38), "\u{e8b9}", GOLD, 21);
         c.text(rect(x + 38, y + 14, 214, 38), "Tomas de Pulso", INK, -21);
         c.text(
-            rect(x + 257, y + 16, 230, 35),
+            rect(x + 212, y + 16, 165, 35),
             &format!("{} de {} archivos", self.filtered.len(), self.items.len()),
             DIM,
             14,
@@ -228,7 +278,7 @@ impl Library {
         c.text(
             rect(x + 45, y + 61, r.right - x - 124, 36),
             if self.query.is_empty() {
-                "Escribe para buscar por nombre, fecha o toma"
+                "Buscar por sesión, juego, fecha o toma"
             } else {
                 &self.query
             },
@@ -241,7 +291,9 @@ impl Library {
                 rect(x, y + 112, r.right - x - 26, r.bottom - y - 184),
                 if self.pending.is_some() {
                     "Buscando tomas…"
-                } else if self.query.is_empty() {
+                } else if self.starred && self.session.is_none() && self.query.is_empty() {
+                    "Marca una toma con la estrella para verla aquí."
+                } else if self.query.is_empty() && self.session.is_none() {
                     "Las grabaciones de Pulso aparecerán aquí."
                 } else {
                     "Sin coincidencias. Borra la búsqueda para ver todas las tomas."
@@ -280,6 +332,11 @@ impl Library {
                         cell.bottom - cell.top - 62,
                     ),
                 );
+                if self.items[index].favorite {
+                    let flag = rect(cell.left + 13, cell.top + 12, 27, 27);
+                    c.tint(flag, 0, 6, 0.8);
+                    c.icon(flag, "\u{e735}", GOLD, 15);
+                }
                 let (name, take) = self.items[index]
                     .title
                     .rsplit_once(" · ")
@@ -318,6 +375,9 @@ impl Library {
             if i == 11 && self.query.is_empty() {
                 continue;
             }
+            if i == 14 && self.filtered.is_empty() {
+                continue;
+            }
             if i == 9 {
                 let Some(&index) = self.filtered.get(self.selection) else {
                     continue;
@@ -343,7 +403,7 @@ impl Library {
                     MINT,
                     13,
                 );
-                if side.bottom - ty > 120 {
+                if side.bottom - ty > 130 {
                     c.block(rect(sx, ty + 70, sw, 1), LINE, 0);
                     c.text(rect(sx, ty + 79, sw, 25), "Sesión", DIM, 12);
                     c.text(
@@ -376,6 +436,35 @@ impl Library {
                 9,
             );
             match i {
+                12 => c.center(
+                    cell,
+                    if self.starred {
+                        "Ver todas"
+                    } else {
+                        "Favoritas"
+                    },
+                    if self.starred { GOLD } else { INK },
+                    -13,
+                ),
+                13 => c.center(
+                    cell,
+                    if self.session.is_some() {
+                        "Quitar sesión"
+                    } else {
+                        "Misma sesión"
+                    },
+                    if self.session.is_some() { GOLD } else { INK },
+                    -13,
+                ),
+                14 => {
+                    let star = self.items[self.filtered[self.selection]].favorite;
+                    c.icon(
+                        cell,
+                        if star { "\u{e735}" } else { "\u{e734}" },
+                        if star { GOLD } else { INK },
+                        17,
+                    )
+                }
                 9 => c.center(cell, "Añadir al montaje", BG, -14),
                 10 => c.center(
                     cell,
@@ -399,7 +488,16 @@ impl Library {
                 ),
             }
         }
-        c.text(rect(x,r.bottom-52,r.right-x-174,36),&format!("Página {} de {}      ·      Flechas para elegir     /     Intro para añadir     /     Esc para cerrar",self.page()+1,self.filtered.len().div_ceil(PAGE).max(1)),DIM,13);
+        if self.warning {
+            c.text(
+                rect(x, r.bottom - 52, 500, 36),
+                "No se pudo guardar la favorita en este equipo.",
+                GOLD,
+                13,
+            );
+            return;
+        }
+        c.text(rect(x,r.bottom-52,r.right-x-174,36),&format!("Página {} de {}      ·      Arrastra a la secuencia para superponer     /     Intro para añadir al final",self.page()+1,self.filtered.len().div_ceil(PAGE).max(1)),DIM,13);
     }
     pub fn input(&mut self, hwnd: HWND, c: char) {
         if c == '\u{8}' {
@@ -460,6 +558,42 @@ impl Editor {
                 lib.names = !lib.names;
                 lib.refresh(hwnd);
             }
+            12 => {
+                lib.starred = !lib.starred;
+                lib.refresh(hwnd);
+            }
+            13 => {
+                lib.session = if lib.session.is_some() {
+                    None
+                } else {
+                    lib.filtered
+                        .get(lib.selection)
+                        .and_then(|&i| lib.items[i].path.parent().map(Path::to_owned))
+                };
+                lib.refresh(hwnd);
+            }
+            14 => {
+                if let Some(&n) = lib.filtered.get(lib.selection) {
+                    let t = &mut lib.items[n];
+                    let ok = storage::root().is_some_and(|p| {
+                        let dir = p.join("favorites");
+                        let file = dir.join(&t.star);
+                        if t.favorite {
+                            std::fs::remove_file(file).is_ok()
+                        } else {
+                            std::fs::create_dir_all(dir).is_ok()
+                                && std::fs::File::create_new(file).is_ok()
+                        }
+                    });
+                    lib.warning = !ok;
+                    if ok {
+                        t.favorite = !t.favorite;
+                        if lib.starred {
+                            lib.refresh(hwnd)
+                        }
+                    }
+                }
+            }
             11 => {
                 lib.query.clear();
                 lib.refresh(hwnd);
@@ -468,11 +602,37 @@ impl Editor {
                 let index = lib.page() * PAGE + i;
                 if index < lib.filtered.len() {
                     lib.selection = index;
+                    lib.anchor = Some((x, y));
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
                 }
             }
         }
     }
+    pub fn drop_take(&mut self, hwnd: HWND, x: i32, y: i32, accept: bool) {
+        let Some(lib) = &mut self.library else { return };
+        lib.anchor = None;
+        let dragging = lib.drag.take().is_some();
+        unsafe {
+            ReleaseCapture();
+        }
+        if accept
+            && dragging
+            && (LEFT..self.width).contains(&x)
+            && (self.top()..self.height - 28).contains(&y)
+        {
+            let at = self.notes.time(
+                self.notes
+                    .frame(self.origin() + ((x - LEFT) as f64 / self.scale()) as u64),
+            );
+            self.insert_take(hwnd, Some(at.min(length(&self.clips))));
+        }
+    }
     fn add_take(&mut self, hwnd: HWND) {
+        self.insert_take(hwnd, None)
+    }
+    fn insert_take(&mut self, hwnd: HWND, drop: Option<u64>) {
         let Some(lib) = &self.library else { return };
         let Some(&i) = lib.filtered.get(lib.selection) else {
             return;
@@ -484,18 +644,23 @@ impl Editor {
             return;
         }
         let exe = self.exe.clone();
-        let at = length(&self.clips);
+        let at = drop.unwrap_or_else(|| length(&self.clips));
         self.status = "Añadiendo la toma…";
         self.job(hwnd, move || {
             let mut c = Clip::open(&exe, &path, false)?;
             c.peaks = storage::waveform(&c, &path, &exe)?.into();
             c.at = at;
-            c.track = Some(0);
+            c.track = drop.is_none().then_some(0);
             Ok(Done::Clip(c))
         });
     }
     pub fn close_library(&mut self, hwnd: HWND) {
-        self.library = None;
+        let captured = self.library.take().is_some_and(|l| l.anchor.is_some());
+        if captured {
+            unsafe {
+                ReleaseCapture();
+            }
+        }
         unsafe {
             KillTimer(hwnd, 8);
         }

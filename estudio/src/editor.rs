@@ -315,6 +315,8 @@ impl Editor {
                     .saturating_sub(((self.height - self.top() - 30) / ROW).max(1) as usize);
                 if append {
                     self.scroll = 0;
+                }
+                if append || pos > 0 {
                     self.player.pos = pos;
                 }
                 self.fit();
@@ -420,7 +422,7 @@ impl Editor {
             return;
         }
         match id {
-            65..=89 => {
+            65..=93 => {
                 self.adjust(hwnd, id);
                 return;
             }
@@ -733,6 +735,13 @@ impl Editor {
             return;
         }
         let top = self.top();
+        if right
+            && self.grade.open
+            && let Some(id @ 3020..=3031) = self.hit(x, y)
+        {
+            self.reset_grade(hwnd, id - 3020);
+            return;
+        }
         if !right {
             if inside(self.transport_bar(), x, y) {
                 self.seek_fraction(hwnd, x);
@@ -1179,18 +1188,36 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 lib.poll(hwnd);
             }
         }
+        WM_LBUTTONUP | WM_CAPTURECHANGED
+            if ui.library.as_ref().is_some_and(|l| l.anchor.is_some()) =>
+        {
+            ui.drop_take(hwnd, x, y, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN | WM_CHAR | WM_MOUSEWHEEL | WM_LBUTTONDOWN
+            if ui.library.as_ref().is_some_and(|l| l.anchor.is_some()) =>
+        {
+            if msg == WM_KEYDOWN && w == 27 {
+                ui.drop_take(hwnd, 0, 0, false)
+            }
+        }
         WM_MOUSEMOVE if ui.library.is_some() => {
             if let Some(lib) = &mut ui.library {
-                let next = lib.hit(ui.width, ui.height, x, y);
-                if next.is_some() {
-                    unsafe {
-                        SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                if let Some((a, b)) = lib.anchor
+                    && (lib.drag.is_some() || (x - a).abs() + (y - b).abs() > 8)
+                {
+                    lib.drag = Some((x, y));
+                } else {
+                    let next = lib.hit(ui.width, ui.height, x, y);
+                    if next.is_some() {
+                        unsafe {
+                            SetCursor(LoadCursorW(null_mut(), IDC_HAND));
+                        }
                     }
+                    if next == lib.hot {
+                        return true;
+                    }
+                    lib.hot = next;
                 }
-                if next == lib.hot {
-                    return true;
-                }
-                lib.hot = next;
             }
         }
         WM_LBUTTONDOWN if ui.library.is_some() => ui.browse(hwnd, x, y),

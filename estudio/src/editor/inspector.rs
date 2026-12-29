@@ -20,11 +20,25 @@ impl Editor {
             let bottom = r.bottom - grade.bottom(w, h);
             let height = bottom - r.top - 6;
             c.clip(r);
-            c.subtitle(
+            let at = self.player.pos;
+            let fade = grade.fade_ms(line);
+            let alpha = if fade > 0 {
+                (at - line.at).min(line.end - at).min(fade) as f32 / fade as f32
+            } else {
+                1.
+            };
+            let word = grade
+                .accents(line)
+                .into_iter()
+                .find(|(a, b, _)| (*a..*b).contains(&at))
+                .map(|(_, _, range)| range);
+            c.subtitle_fx(
                 rect(r.left + safe, bottom - height, w - 2 * safe, height),
                 &line.text,
                 grade.face,
                 grade.em(w, h),
+                alpha,
+                word,
             );
             c.unclip();
         }
@@ -61,6 +75,8 @@ impl Editor {
         }
         let mut grade = self.notes.grade.clone();
         match id {
+            90 => grade.motion = (grade.motion + 1) % 3,
+            91..=93 => grade.motion = (id - 91) as u8,
             66..=69 => grade.face = Type::ALL[id - 66],
             70 => grade.size = (grade.size - 1).max(-2),
             71 => grade.size = (grade.size + 1).min(4),
@@ -140,6 +156,16 @@ impl Editor {
                     rect(x + k * (w + 4) / 4, base + 97, (w - 12) / 4, 28),
                 ));
             }
+            if b >= base + 205 {
+                for k in 0..3 {
+                    out.push((
+                        91 + k as usize,
+                        rect(x + k * (w + 6) / 3, base + 165, (w - 12) / 3, 30),
+                    ))
+                }
+            } else {
+                out.push((90, rect(x + w - 82, 73, 82, 29)))
+            }
             return out;
         }
         let Some(clip) = self.clips.get(self.selected) else {
@@ -214,11 +240,14 @@ impl Editor {
                 c.center(rect(x + w - 75, y, 48, 27), &format!("{v}%"), INK, -12);
             }
             c.text(rect(x, base + 66, w, 27), "Grano de película", INK, -14);
-            if b >= 551 {
-                c.block(rect(x, 450, w, 1), LINE, 0);
-                c.text(rect(x, 460, w, 28), "Salida", DIM, 13);
+            if b >= base + 205 {
+                c.text(rect(x, base + 136, w, 25), "Animación", INK, -14);
+            }
+            if b >= 595 {
+                c.block(rect(x, 516, w, 1), LINE, 0);
+                c.text(rect(x, 523, w, 28), "Salida", DIM, 13);
                 c.text(
-                    rect(x, 487, w, 28),
+                    rect(x, 550, w, 28),
                     if self.notes.burn {
                         "Incrustados en el vídeo"
                     } else {
@@ -227,13 +256,8 @@ impl Editor {
                     INK,
                     -13,
                 );
-                if b > 596 {
-                    c.text(
-                        rect(x, 518, w, 26),
-                        "El grano se aplica antes del texto.",
-                        DIM,
-                        12,
-                    );
+                if b > 620 {
+                    c.text(rect(x, 582, w, 26), "Ritmo estimado por frase.", DIM, 12);
                 }
             }
         } else if let Some(clip) = clip {
@@ -287,6 +311,7 @@ impl Editor {
                 74..=77 => grade.grain == GRAIN[id - 74],
                 78..=81 => clip.is_some_and(|t| t.entry == Entry::ALL[id - 78]),
                 82..=85 => clip.is_some_and(|t| t.entry_ms == DURATION[id - 82]),
+                91..=93 => grade.motion as usize == id - 91,
                 65 => self.effects,
                 _ => false,
             };
@@ -378,6 +403,11 @@ impl Editor {
                 87 => "Subtítulos y grano",
                 88 => "Ir al inicio",
                 89 => "Ir al final",
+                90..=93 => ["Fijo", "Fundido", "Énfasis"][if id == 90 {
+                    grade.motion as usize
+                } else {
+                    id - 91
+                }],
                 _ => "",
             };
             c.center(

@@ -262,7 +262,22 @@ pub(super) fn run(mut ui: Editor) {
         pump_until(|ui| ui.library.as_ref().is_some_and(library::Library::ready));
         SendMessageW(hwnd, WM_KEYDOWN, 39, 0);
         assert!(check(|ui| ui.library.as_ref().unwrap().selection == 1));
+        let browse = |id: usize| {
+            let (x, y) = APP.with(|app| {
+                let state = app.borrow();
+                let ui = state.as_ref().unwrap();
+                let r = library::Library::boxes(ui.width, ui.height)[id];
+                ((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+            });
+            let (x, y) = point(x, y);
+            click(hwnd, x, y);
+        };
         snap("library.png");
+        browse(13);
+        assert!(check(|ui| ui.library.as_ref().unwrap().count() > 0));
+        browse(13);
+        browse(1);
+        assert!(check(|ui| ui.library.as_ref().unwrap().selection == 1));
         SendMessageW(hwnd, WM_CHAR, 'u' as usize, 0);
         assert!(check(|ui| ui.library.as_ref().unwrap().count() == 3));
         SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
@@ -286,7 +301,10 @@ pub(super) fn run(mut ui: Editor) {
                     .iter()
                     .any(|s| s.stride == ui.stride() && !s.frames.is_empty())
         });
+        press(93);
+        assert!(check(|ui| ui.notes.grade.motion == 2));
         snap("qhd-text.png");
+        press(91);
         press(3001);
         press(3004);
         assert!(check(|ui| ui.grade.open && ui.notes.grade.color.enabled()));
