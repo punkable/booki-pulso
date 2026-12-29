@@ -1,0 +1,35 @@
+name: Stage signed 0.1.0 media in the existing draft
+on:
+  push:
+    branches: [release/stage-0.1.0]
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.repository == 'punkable/booki-pulso'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: punkable/booki-pulso
+    steps:
+      - name: Get the original signed archive and check the approved SHA-256
+        run: |
+          set -euo pipefail
+          gh api repos/punkable/booki/actions/artifacts/18104818780/zip > signed.zip
+          echo '34fbdddba2232fb79ab3ce726226aeedbce51c51d0effbe8127e1a12ada5ecdd  signed.zip' | sha256sum -c -
+          unzip -q signed.zip -d verified
+          test "$(find verified -type f | wc -l)" -eq 12
+      - name: Upload to the private draft only
+        run: |
+          set -euo pipefail
+          gh api repos/punkable/booki-pulso/releases/501738749 | jq -e '
+            .draft and .prerelease and .tag_name == "v0.1.0" and
+            .target_commitish == "443c193938b46ca0ecd92f7d02af1e4b90348364" and
+            (.assets | length == 0)'
+          gh release upload v0.1.0 verified/*
+          gh release download v0.1.0 --dir downloaded
+          diff -qr verified downloaded
