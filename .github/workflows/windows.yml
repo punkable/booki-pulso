@@ -2,6 +2,9 @@ name: Native media tests
 on:
   push:
     branches: [feature/native]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/screenshots/**"
   workflow_dispatch:
 permissions:
   contents: read

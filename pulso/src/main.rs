@@ -140,6 +140,10 @@ impl Recorder {
         }
         cmd.args(&self.encoder)
             .args([
+                // Strip capture metadata before joining parts. The final mux
+                // needs the generated chapter titles for pause markers.
+                "-map_metadata",
+                "-1",
                 "-flush_packets",
                 "1",
                 "-pix_fmt",
@@ -301,15 +305,7 @@ impl Recorder {
                 "1",
             ]);
         }
-        run(cmd.args([
-            "-map_metadata",
-            "-1",
-            "-c",
-            "copy",
-            "-movflags",
-            "+faststart",
-            "out.mp4",
-        ]))?;
+        run(cmd.args(["-c", "copy", "-movflags", "+faststart", "out.mp4"]))?;
         let name = format!("{} · {} · Toma {:03}.mp4", self.label, self.when, self.take);
         publish(&tmp, &self.work.parent().ok_or_else(error)?.join(name))?;
         for i in 0..self.segments {
