@@ -69,7 +69,7 @@ Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cam
 
 Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
 
-En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki Alpha/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
+En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
 
 Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Al elegir CPU también se desactiva la decodificación acelerada de vídeo. Direct2D mantiene su propia selección de dispositivo para la interfaz.
 

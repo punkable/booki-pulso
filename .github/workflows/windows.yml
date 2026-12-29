@@ -1,7 +1,7 @@
 name: Native media tests
 on:
   push:
-    branches: [feature/native]
+    branches: [feature/native, main]
     paths-ignore:
       - "**/*.md"
       - "docs/screenshots/**"
@@ -21,6 +21,15 @@ jobs:
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace
       - run: cargo build --locked --workspace --release
+      - name: Check embedded license notices
+        shell: bash
+        run: |
+          python - <<'PY'
+          import pathlib, subprocess
+          for app in ("pulso", "estudio"):
+              text = subprocess.check_output([f"target/release/booki-{app}.exe", "--licenses"], text=True, encoding="utf-8", timeout=5)
+              assert text.strip() == pathlib.Path("ui/fonts/OFL.txt").read_text(encoding="utf-8").strip()
+          PY
       - run: python tests/publication.py target/release/booki-estudio.exe target/release/booki-pulso.exe
       - name: Verify the media tools pinned by Booki
         shell: pwsh

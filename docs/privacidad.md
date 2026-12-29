@@ -1,12 +1,12 @@
 # Privacidad y límites de la alfa
 
-El ZIP de prueba reúne el dock, los dos complementos, licencias, guía y sumas de verificación. El perfil Booki Alpha guarda ajustes y datos locales separados de la instalación estable. Ambos se ejecutan en la misma cuenta de Windows. La separación de perfiles no aísla los dispositivos ni los permisos del sistema.
+Los complementos se activan en la instalación habitual de Booki. Al instalarlos o actualizarlos, Booki consulta las versiones públicas en GitHub y comprueba la firma del manifiesto y la huella de cada ejecutable. La instalación no incluye proyectos ni grabaciones.
 
 - La captura del PC puede incluir sonido de otras aplicaciones. El panel secundario puede mostrar una miniatura de la pantalla principal. Desactívala antes de compartir ese monitor.
 - Un proyecto puede guardar rutas locales, subtítulos y ajustes de montaje. Las recuperaciones y los recientes permanecen en el perfil. Un proxy contiene imagen real del original. **Espacio** informa del almacenamiento y permite vaciar las ondas. Limpia los vídeos de previsualización desde **Proxies**.
 - El análisis de silencios, la sincronización por sonido y el croma se procesan en el equipo. La transcripción mediante OpenCode requiere confirmación y envía el tramo de audio seleccionado al proveedor. La guía describe la alternativa local.
 - No adjuntes perfiles, archivos de proyecto, claves, registros completos ni medios privados a informes públicos. Los controles automáticos de publicación detectan patrones conocidos y se complementan con una revisión manual.
-- Para retirar la alfa, desactiva el inicio automático si lo activaste, cierra el dock y retira la carpeta extraída. Se conservan los datos del perfil, proyectos y grabaciones.
+- Para dejar de usar un complemento, finaliza las tareas y desactívalo en los ajustes de Booki. Tus grabaciones, preferencias y proyectos se conservan.
 
 ## Grabaciones
 

@@ -23,9 +23,11 @@ La [prueba de Windows](../.github/workflows/windows.yml) usa FFmpeg verificado, 
 
 ## Actualizaciones desde Booki 3
 
-En Ajustes abre la pestaña del complemento y pulsa **Instalar** o **Actualizar**. Cuando haya una versión estable firmada, Booki comprobará su compatibilidad y la activará al volver a abrir ese complemento. Puedes restaurar la versión anterior si está disponible. Guarda el proyecto antes de cambiar de versión. Los ajustes personales, las tomas y los proyectos quedan fuera de la instalación.
+En Ajustes abre la pestaña del complemento y pulsa **Instalar** o **Actualizar**. Con el manifiesto firmado, Booki comprobará su compatibilidad y la activará al volver a abrir ese complemento. Puedes restaurar la versión anterior si está disponible. Guarda el proyecto antes de cambiar de versión. Los ajustes personales, las tomas y los proyectos quedan fuera de la instalación.
 
 ## Protocolo 1
+
+Ambos ejecutables incluyen la licencia de las fuentes Inter. Se puede consultar con `--licenses`.
 
 La consulta `--booki-protocol` devuelve el producto, el protocolo y la versión, por ejemplo `booki-estudio 1 0.1.0`. Mantener los comandos del protocolo permite actualizar los complementos sin distribuir otra versión del dock.
 

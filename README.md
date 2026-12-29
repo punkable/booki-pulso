@@ -5,17 +5,17 @@
   </picture>
 </h1>
 
-**Pulso** graba desde el dock de [Booki 3](https://github.com/punkable/booki/tree/feature/3.0). **Estudio** combina vídeo, fotos y sonido en una línea de tiempo por capas. Puedes activar cada complemento por separado.
+**Pulso** graba desde el dock de [Booki 3](https://github.com/punkable/booki). **Estudio** combina vídeo, fotos y sonido en una línea de tiempo por capas. Puedes activar cada complemento por separado.
 
-**Alfa 0.1.0 · Windows x64 · Interfaz en español**
+**Alfa 0.1.0 · Windows x64 y ARM64 · Interfaz en español**
 
-[Descargar desde GitHub Actions](https://github.com/punkable/booki/actions/workflows/media-preview.yml?query=branch%3Afeature%2F3.0) · [Guía de uso](docs/edicion.md) · [Cambios](docs/0.1.0.md) · [Privacidad](docs/privacidad.md)
+[Descargas públicas](https://github.com/punkable/booki-pulso/releases) · [Guía de uso](docs/edicion.md) · [Cambios](docs/0.1.0.md) · [Privacidad](docs/privacidad.md)
 
-## Empezar
+## Empezar desde tu Booki
 
-1. Inicia sesión en GitHub. Abre la última ejecución correcta de la rama **feature/3.0** y descarga **Booki-3-media-test-x64** en **Artifacts**. La descarga es temporal. Consulta la fecha de caducidad en GitHub.
-2. Cierra Booki desde la bandeja. Extrae el ZIP completo en una carpeta nueva y conserva la carpeta **media** junto a **booki-dock.exe**. Revisa **LEEME.txt** y **SHA256SUMS.txt** antes de abrir el dock. Esta alfa todavía no tiene firma de producción.
-3. En **Ajustes → Complementos**, activa Pulso, Estudio o ambos. Acepta la instalación de FFmpeg desde el catálogo si se solicita. Los dos complementos ya vienen en el ZIP.
+1. Actualiza tu instalación desde **Ajustes → Actualizar Booki**. Si aún no tienes Booki, [descarga el instalador oficial](https://github.com/punkable/booki/releases).
+2. En **Ajustes → Complementos** activa Pulso, Estudio o ambos. En la pestaña de cada uno pulsa **Instalar**. Booki descarga el ejecutable correspondiente y verifica el manifiesto firmado. Puedes hacerlo sin iniciar sesión en GitHub.
+3. Instala FFmpeg desde el catálogo cuando se solicite. Usa **Actualizar** en cada pestaña para recibir nuevas versiones de los complementos.
 4. Para probar sin capturar datos reales, usa **Ensayar con Pulso**. Abre **Estudio → Abrir editor → Tomas** y elige una grabación de ensayo. **F11** ocupa el monitor y **Espacio** reproduce o pausa.
 
 ## Del dock al montaje
@@ -38,6 +38,6 @@ Las capturas proceden de la ventana de Estudio en Windows con material sintétic
 
 ## Antes de compartir
 
-La alfa usa un perfil **Booki Alpha**. Conserva copias de los originales y de tus proyectos. Una captura puede incluir otras aplicaciones, avisos y conversaciones. Revisa los medios antes de compartirlos. Para comunicar un fallo, [abre una incidencia](https://github.com/punkable/booki-pulso/issues) con pasos reproducibles, versión de Windows, GPU y escala de pantalla. Usa medios de ensayo y omite datos privados.
+Los complementos usan tu perfil de Booki. Conserva copias de los originales y de tus proyectos. Una captura puede incluir otras aplicaciones, avisos y conversaciones. Revisa los medios antes de compartirlos. Para comunicar un fallo, [abre una incidencia](https://github.com/punkable/booki-pulso/issues) con pasos reproducibles, versión de Windows, GPU y escala de pantalla. Usa medios de ensayo y omite datos privados.
 
 [Compilación y protocolo](docs/desarrollo.md) · [Arquitectura propuesta](docs/arquitectura.md) · [Identidad visual](assets/brand/Identidad.md) · [Fuentes OFL](ui/fonts/OFL.txt)
