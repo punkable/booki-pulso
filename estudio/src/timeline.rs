@@ -390,6 +390,9 @@ impl Clip {
         self.audio = false;
         Some(audio)
     }
+    pub(crate) fn waveform_len(&self) -> usize {
+        envelope_len(self.duration)
+    }
     /// Decode only a low-rate envelope and discard samples as they arrive.
     pub fn waveform(&self, exe: &Path) -> io::Result<Vec<u8>> {
         use std::io::Read;
@@ -403,24 +406,74 @@ impl Clip {
             .stdout(Stdio::piped())
             .spawn()?;
         let mut stream = child.stdout.take().ok_or_else(invalid)?;
-        let mut peaks = vec![0u8; 2048];
+        let mut peaks = vec![0u8; self.waveform_len()];
         let mut buf = [0; 8192];
         let mut pos = 0u64;
         loop {
-            let n = stream.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            for &v in &buf[..n] {
-                let i = (pos * 2048 / (self.duration * 8)).min(2047) as usize;
-                peaks[i] = peaks[i].max(v.abs_diff(128));
-                pos += 1;
-            }
+            let n = match stream.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(e);
+                }
+            };
+            accumulate_peaks(&mut peaks, self.duration * 8, pos, &buf[..n]);
+            pos += n as u64;
         }
         if !child.wait()?.success() {
             return Err(invalid());
         }
         Ok(peaks)
+    }
+}
+
+// 60 columns per second at normal zoom, up to 256 KiB per source.
+// At close zoom the timeline still fetches the visible samples at 8 kHz.
+fn envelope_len(ms: u64) -> usize {
+    (ms.saturating_mul(60).div_ceil(1000)).clamp(2048, 256 * 1024) as usize
+}
+
+// Split at exact bin boundaries, not at pipe read boundaries. Compute
+// divisions once per bin and keep short transients even when zoomed out.
+fn accumulate_peaks(peaks: &mut [u8], samples: u64, mut pos: u64, mut data: &[u8]) {
+    let width = peaks.len() as u64;
+    while !data.is_empty() {
+        let i = (pos * width / samples).min(width - 1);
+        let count = if i == width - 1 {
+            data.len()
+        } else {
+            let boundary = ((i + 1) * samples).div_ceil(width);
+            ((boundary - pos) as usize).min(data.len())
+        };
+        let peak = &mut peaks[i as usize];
+        for &value in &data[..count] {
+            *peak = (*peak).max(value.abs_diff(128));
+        }
+        data = &data[count..];
+        pos += count as u64;
+    }
+}
+
+#[test]
+fn envelope_tracks_transients_across_uneven_reads_and_caps_long_sources() {
+    assert_eq!(envelope_len(5000), 2048);
+    assert_eq!(envelope_len(3600000), 216000);
+    assert_eq!(envelope_len(86400000), 256 * 1024);
+    let pcm: Vec<_> = (0..12345).map(|n| (n * 43 % 256) as u8).collect();
+    for (samples, width) in [(12340, 739), (12345, 2048), (12000, 17000)] {
+        let mut reference = vec![0u8; width];
+        for (pos, byte) in pcm.iter().enumerate() {
+            let i = (pos * width / samples).min(width - 1);
+            reference[i] = reference[i].max(byte.abs_diff(128));
+        }
+        let mut result = vec![0; width];
+        for (chunk, data) in pcm.chunks(127).enumerate() {
+            accumulate_peaks(&mut result, samples as u64, (chunk * 127) as u64, data);
+        }
+        assert_eq!(result, reference);
     }
 }
 pub fn render(exe: &Path, dest: &Path, format: Export, clips: &[Clip]) -> io::Result<()> {

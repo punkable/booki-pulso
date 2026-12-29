@@ -20,7 +20,7 @@
 
 ## Del dock al montaje
 
-Fija el widget **Pulso** al dock. En Booki 3.0.1, pulsa el círculo rojo y elige **Grabar pantalla completa (principal)** o **Elegir ventana o juego**. El menú indica qué audio se incluirá. La selección de pantalla inicia la grabación directamente. En Booki 3.0.0 el círculo abre Ajustes. Pausa y reanuda dentro del mismo vídeo, corta para preparar otra toma o vuelve al dock con la cuadrícula. En un escritorio extendido puedes pasar los mandos al segundo monitor.
+Fija el widget **Pulso** al dock. Desde Booki 3.0.1, pulsa el círculo rojo y elige **Grabar pantalla completa (principal)** o **Elegir ventana o juego**. El menú indica qué audio se incluirá. La selección de pantalla inicia la grabación directamente. En Booki 3.0.0 el círculo abre Ajustes. Pausa y reanuda dentro del mismo vídeo, corta para preparar otra toma o vuelve al dock con la cuadrícula. En un escritorio extendido puedes pasar los mandos al segundo monitor.
 
 ![Reproducción en la ventana de Estudio](docs/screenshots/qhd-play.png)
 

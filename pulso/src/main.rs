@@ -53,6 +53,11 @@ fn classify(mut stderr: impl Read, fallback: Fault) -> Fault {
     let _ = stderr.by_ref().take(8192).read_to_end(&mut prefix);
     let _ = io::copy(&mut stderr, &mut io::sink());
     let msg = String::from_utf8_lossy(&prefix).to_ascii_lowercase();
+    // An inaccessible desktop or window is an input error. Retrying another
+    // destination would ask for the same unavailable source a second time.
+    if msg.contains("error opening input") || msg.contains("error opening the input") {
+        return fallback;
+    }
     if [
         "permission denied",
         "no space left",
@@ -694,6 +699,9 @@ fn diagnoses_are_closed_and_do_not_include_paths() {
 
 #[test]
 fn output_initialization_errors_are_not_always_write_errors() {
+    let denied = b"Error opening input file desktop. Permission denied";
+    assert_eq!(classify(denied.as_slice(), Fault::Display), Fault::Display);
+    assert_eq!(classify(denied.as_slice(), Fault::Window), Fault::Window);
     let reason = "NVENC: driver unavailable. Error opening output files";
     assert_eq!(classify(reason.as_bytes(), Fault::Display), Fault::Encoder);
     assert_eq!(

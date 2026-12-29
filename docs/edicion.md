@@ -11,7 +11,7 @@ Fija **Pulso** una sola vez desde la galería de widgets o desde cualquiera de l
 ![Menú nativo de Pulso en Windows con el perfil de ejemplo a 1080p y 30 fps](screenshots/pulso-menu.png)
 
 - **Círculo rojo** abre el menú de grabación en Booki 3.0.1. Comprueba el audio, la resolución y los fps en la cabecera. Selecciona **Grabar pantalla completa (principal)** para empezar de inmediato. **Elegir ventana o juego** abre un selector independiente. Cancelar el selector te devuelve a los mandos.
-- Si falla el inicio, pulsa de nuevo el círculo rojo. **Pantalla sin audio · 1080p/30 · CPU** prueba la pantalla principal sin cambiar tus preferencias. Para incluir sonido en la siguiente sesión, vuelve a elegir la opción habitual. Si el aviso menciona la carpeta, elige una ubicación con permiso de escritura en Ajustes → Pulso.
+- Si falla el inicio, pulsa de nuevo el círculo rojo. En Booki 3.0.2, **Elegir otra carpeta** aparece si falla la escritura. Para otros errores, **Pantalla sin audio · 1080p/30 · CPU** prueba la pantalla principal sin cambiar tus preferencias. Para incluir sonido en la siguiente sesión, vuelve a elegir la opción habitual. En **Ajustes → Pulso → Carpeta**, usa **Probar carpeta** para comprobar la escritura sin capturar la pantalla. **Restablecer carpeta** vuelve a la ubicación predeterminada.
 - **Claqueta** abre Estudio. Cada complemento se muestra solo si está habilitado.
 - **Pausa** conserva el vídeo y cambia a reanudar. **Tijeras** cierra la toma y deja preparada la siguiente. **Cuadrado rojo** finaliza la sesión.
 - **Cuadrícula** vuelve a tus aplicaciones sin detener la toma. Pulsa el widget para recuperar los controles.
@@ -74,7 +74,7 @@ Añade un vídeo con Ctrl+I. Espacio reproduce o pausa y un clic en la regla cam
 
 Guarda una versión nueva con Ctrl+S y vuelve a abrirla con Ctrl+O. El proyecto `.pulso` necesita los originales. Usa rutas relativas para archivos dentro de su carpeta y puede contener rutas absolutas para el resto. Revísalo antes de compartirlo. Exportar un vídeo no guarda el proyecto.
 
-En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
+En Booki, abre Estudio para elegir el intervalo de autoguardado o apagarlo antes de iniciar el editor. El valor inicial es 60 segundos. Estudio conserva los 30 últimos autoguardados locales en `%LOCALAPPDATA%/Booki/Estudio/recovery`. Las ondas de audio se adaptan a la duración del original. Una hora usa 216.000 valores de amplitud. Al ampliar a diez segundos o menos, Estudio lee el tramo visible a 8 kHz. La caché de ondas tiene un límite de 4 MiB. **Espacio** permite revisar tamaños y borrar la caché de ondas por separado. Desactivar el autoguardado conserva las copias existentes.
 
 Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor inicial. El modo automático comprueba NVIDIA, Intel y AMD con un fotograma sintético antes de usar CPU si no hay un codificador disponible. Al elegir CPU también se desactiva la decodificación acelerada de vídeo. Direct2D mantiene su propia selección de dispositivo para la interfaz.
 

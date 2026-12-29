@@ -28,6 +28,25 @@ fn timeline_precision() {
         .canonicalize()
         .unwrap();
     let dir = booki_media::folder(&std::env::temp_dir(), "precision").unwrap();
+    // Two short impulses 50 ms apart used to collapse into one column
+    // in the fixed-size overview of a five-minute session.
+    let audio = dir.join("pulses.wav");
+    let mut cmd = booki_media::ffmpeg(&exe).unwrap();
+    booki_media::run(
+        cmd.args([
+            "-f",
+            "lavfi",
+            "-i",
+            "aevalsrc='0.75*(eq(n,1200040)+eq(n,1200440))':s=8000:d=300",
+        ])
+        .arg(&audio),
+    )
+    .unwrap();
+    let pulse = Clip::open(&exe, &audio, false).unwrap();
+    let overview = pulse.waveform(&exe).unwrap();
+    assert_eq!(overview.len(), 18000);
+    assert!(overview[9000] > 85 && overview[9003] > 85);
+    assert!(overview[9001..9003].iter().all(|&amp| amp < 2));
     let mut tracks = precision_clips(&exe, &dir);
     let format = Export {
         aspect: Aspect::Landscape,

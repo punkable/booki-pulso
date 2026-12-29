@@ -65,12 +65,21 @@ pub fn waveform(clip: &Clip, path: &Path, exe: &Path) -> io::Result<Vec<u8>> {
     };
     let info = path.metadata()?;
     let mut hash = DefaultHasher::new();
-    (path, info.len(), info.modified().ok(), clip.duration()).hash(&mut hash);
+    let bins = clip.waveform_len();
+    (
+        path,
+        info.len(),
+        info.modified().ok(),
+        clip.duration(),
+        bins,
+    )
+        .hash(&mut hash);
     let file = dir.join(format!("{:016x}.peaks", hash.finish()));
     if file
         .symlink_metadata()
-        .is_ok_and(|m| m.is_file() && m.len() == 2048)
+        .is_ok_and(|m| m.is_file() && m.len() == bins as u64)
         && let Ok(data) = fs::read(&file)
+        && data.len() == bins
     {
         return Ok(data);
     }
@@ -78,9 +87,13 @@ pub fn waveform(clip: &Clip, path: &Path, exe: &Path) -> io::Result<Vec<u8>> {
     if !data.is_empty() && fs::create_dir_all(&dir).is_ok() {
         use std::io::Write;
         if let Ok(mut f) = fs::File::create_new(&file) {
-            let _ = f.write_all(&data);
+            let written = f.write_all(&data).is_ok();
             drop(f);
-            prune(&dir, 2048);
+            if written {
+                prune(&dir, 2048, 4 * 1024 * 1024);
+            } else {
+                let _ = fs::remove_file(file);
+            }
         }
     }
     Ok(data)
@@ -184,15 +197,28 @@ pub fn remember(path: &Path) -> io::Result<()> {
 pub fn forget() -> io::Result<()> {
     fs::remove_file(recent_file().ok_or(io::ErrorKind::NotFound)?)
 }
-fn prune(dir: &Path, limit: usize) {
-    let mut all = files(dir, "peaks");
-    if all.len() <= limit {
+fn prune(dir: &Path, limit: usize, bytes: u64) {
+    let mut all = files(dir, "peaks")
+        .into_iter()
+        .filter_map(|p| {
+            let meta = p.symlink_metadata().ok()?;
+            Some((meta.modified().ok(), meta.len(), p))
+        })
+        .collect::<Vec<_>>();
+    let mut used: u64 = all.iter().map(|entry| entry.1).sum();
+    if all.len() <= limit && used <= bytes {
         return;
     }
-    all.sort_by_cached_key(|path| path.metadata().ok().and_then(|m| m.modified().ok()));
-    let excess = all.len() - limit;
-    for old in all.into_iter().take(excess) {
-        let _ = fs::remove_file(old);
+    all.sort_unstable_by_key(|entry| entry.0);
+    let mut count = all.len();
+    for (_, size, path) in all {
+        if count <= limit && used <= bytes {
+            break;
+        }
+        if fs::remove_file(path).is_ok() {
+            used -= size;
+            count -= 1;
+        }
     }
 }
 
@@ -263,10 +289,12 @@ fn storage_only_counts_takes_and_prunes_waveforms() {
     fs::write(session.join("Ventana · Día · Toma 001.mp4"), [0; 23]).unwrap();
     fs::write(session.join("other.mp4"), [1; 128]).unwrap();
     for i in 0..5 {
-        fs::write(root.join(format!("{i:016x}.peaks")), []).unwrap();
+        fs::write(root.join(format!("{i:016x}.peaks")), [0; 16]).unwrap();
     }
-    prune(&root, 2);
+    prune(&root, 2, 1024);
     assert_eq!(files(&root, "peaks").len(), 2);
+    prune(&root, 100, 16);
+    assert_eq!(files(&root, "peaks").len(), 1);
     assert_eq!(recordings(&root), 23);
     fs::remove_dir_all(root).unwrap();
 }
