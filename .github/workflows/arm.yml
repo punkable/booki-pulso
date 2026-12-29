@@ -22,6 +22,5 @@ jobs:
           python tests/publication.py target/release/booki-pulso.exe target/release/booki-estudio.exe
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           foreach ($product in 'pulso','estudio') {
-            $reported = & "./target/release/booki-$product.exe" --booki-protocol
-            if ($reported -ne "booki-$product 1 0.1.2") { throw 'Unexpected component protocol' }
+            ./tests/check-media-protocol.ps1 -File "./target/release/booki-$product.exe" -Component $product -Version 0.1.2
           }
