@@ -13,7 +13,7 @@
 
 ## Empezar
 
-1. Inicia sesión en GitHub. Abre la última ejecución correcta de la rama **feature/3.0** y descarga **Booki-3-media-test-x64** en **Artifacts**. Los archivos de prueba caducan a los 30 días.
+1. Inicia sesión en GitHub. Abre la última ejecución correcta de la rama **feature/3.0** y descarga **Booki-3-media-test-x64** en **Artifacts**. La descarga es temporal. Consulta la fecha de caducidad en GitHub.
 2. Cierra Booki desde la bandeja. Extrae el ZIP completo en una carpeta nueva y conserva la carpeta **media** junto a **booki-dock.exe**. Revisa **LEEME.txt** y **SHA256SUMS.txt** antes de abrir el dock. Esta alfa todavía no tiene firma de producción.
 3. En **Ajustes → Complementos**, activa Pulso, Estudio o ambos. Acepta la instalación de FFmpeg desde el catálogo si se solicita. Los dos complementos ya vienen en el ZIP.
 4. Para probar sin capturar datos reales, usa **Ensayar con Pulso**. Abre **Estudio → Abrir editor → Tomas** y elige una grabación de ensayo. **F11** ocupa el monitor y **Espacio** reproduce o pausa.
