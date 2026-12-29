@@ -56,7 +56,9 @@ fn classify(mut stderr: impl Read, fallback: Fault) -> Fault {
     if [
         "permission denied",
         "no space left",
-        "error opening output",
+        "no such file or directory",
+        "file name too long",
+        "access is denied",
         "read-only file",
     ]
     .iter()
@@ -67,6 +69,7 @@ fn classify(mut stderr: impl Read, fallback: Fault) -> Fault {
         || msg.contains("nvenc")
         || msg.contains("_qsv")
         || msg.contains("_amf")
+        || msg.contains("error opening output")
     {
         Fault::Encoder
     } else {
@@ -261,7 +264,10 @@ impl Recorder {
                 &self.fps,
             ])
             .args(["-stats_period", "0.15", "-progress", "pipe:1"])
-            .arg(&raw)
+            // Keep user paths out of the FFmpeg parser. Windows resolves the
+            // process directory as UTF-16, all scratch names are ASCII.
+            .current_dir(&self.work)
+            .arg("capture.mkv")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::piped());
@@ -363,10 +369,10 @@ impl Recorder {
             fs::rename(&part.raw, &path)?
         } else {
             let mut cmd = ffmpeg(&self.exe)?;
-            cmd.arg("-i").arg(&part.raw);
+            cmd.current_dir(&self.work).args(["-i", "capture.mkv"]);
             for input in &audio {
                 cmd.args(["-f", "s16le", "-ar", "48000", "-ac", "2", "-i"])
-                    .arg(input);
+                    .arg(input.file_name().ok_or_else(error)?);
             }
             let mix = if audio.len() == 2 {
                 "[1:a][2:a]amix=inputs=2:duration=longest,apad[a]"
@@ -389,7 +395,7 @@ impl Recorder {
                     "192k",
                     "-shortest",
                 ])
-                .arg(path))?;
+                .arg(path.file_name().ok_or_else(error)?))?;
             for input in audio {
                 fs::remove_file(input)?
             }
@@ -671,7 +677,7 @@ fn primary_fallback_uses_only_the_requested_monitor() {
 fn diagnoses_are_closed_and_do_not_include_paths() {
     assert_eq!(
         classify(
-            "error opening output file private.mkv".as_bytes(),
+            "error opening output file private.mkv: Permission denied".as_bytes(),
             Fault::Display
         ),
         Fault::Folder
@@ -683,5 +689,15 @@ fn diagnoses_are_closed_and_do_not_include_paths() {
     assert_eq!(
         classify("device unavailable".as_bytes(), Fault::Window),
         Fault::Window
+    );
+}
+
+#[test]
+fn output_initialization_errors_are_not_always_write_errors() {
+    let reason = "NVENC: driver unavailable. Error opening output files";
+    assert_eq!(classify(reason.as_bytes(), Fault::Display), Fault::Encoder);
+    assert_eq!(
+        classify(b"Read-only file system".as_slice(), Fault::Display),
+        Fault::Folder
     );
 }

@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "booki-estudio"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "booki-media",
  "embed-resource",
@@ -34,14 +34,14 @@ dependencies = [
 
 [[package]]
 name = "booki-media"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "time",
 ]
 
 [[package]]
 name = "booki-pulso"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "booki-media",
  "embed-resource",

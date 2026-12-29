@@ -16,6 +16,8 @@ Fija **Pulso** una sola vez desde la galería de widgets o desde cualquiera de l
 - **Pausa** conserva el vídeo y cambia a reanudar. **Tijeras** cierra la toma y deja preparada la siguiente. **Cuadrado rojo** finaliza la sesión.
 - **Cuadrícula** vuelve a tus aplicaciones sin detener la toma. Pulsa el widget para recuperar los controles.
 
+Si el destino predeterminado de Windows falla, Booki 3.0.2 puede usar **Booki Recordings** dentro de tu carpeta de usuario. Pulso indica el cambio. Tras detener la grabación, vuelve al círculo rojo y usa **Abrir carpeta de grabaciones**. Estudio reúne esas sesiones con las de Vídeos. Si elegiste una carpeta propia, no se sustituye de manera automática.
+
 Cada sesión tiene su carpeta y una toma numerada por archivo. Puedes agrupar las sesiones por mes. Cuando reanudas una toma, Pulso añade un capítulo al MP4 si FFprobe puede medir los segmentos. Los reproductores compatibles permiten saltar a cada reanudación.
 
 Estudio detecta hasta 48 pausas de al menos 1,5 segundos y deja 250 ms a cada lado. Revisa la selección antes de exportar una copia. Si confirmas el envío a OpenCode, el asistente recibe únicamente los intervalos en milisegundos. El análisis local funciona sin conexión.

@@ -15,7 +15,7 @@ if os.getenv("RUNNER_ENVIRONMENT") != "github-hosted" or sys.platform != "win32"
 
 
 def check(mode, fps, height):
-    with tempfile.TemporaryDirectory() as temp:
+    with tempfile.TemporaryDirectory(prefix="Vídeos y música 例 ") as temp:
         env = dict(os.environ, PULSO_PC_LOSS="retry", PULSO_ENCODER="auto", PULSO_STATUS_V1="1")
         args = [sys.argv[1], "--primary", shutil.which("ffmpeg"), temp, str(fps), str(height), mode]
         with sp.Popen(args, stdin=sp.PIPE, stdout=sp.PIPE, env=env, creationflags=sp.CREATE_NO_WINDOW) as child:

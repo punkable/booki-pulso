@@ -7,15 +7,15 @@
 
 **Pulso** graba desde el dock de [Booki 3](https://github.com/punkable/booki). **Estudio** combina vídeo, fotos y sonido en una línea de tiempo por capas. Puedes activar cada complemento por separado.
 
-**Alfa 0.1.1 · Windows x64 y ARM64 · Interfaz en español**
+**Alfa 0.1.2 · Windows x64 y ARM64 · Interfaz en español**
 
-[Descargas públicas](https://github.com/punkable/booki-pulso/releases) · [Guía de uso](docs/edicion.md) · [Cambios](docs/0.1.1.md) · [Privacidad](docs/privacidad.md)
+[Descargas públicas](https://github.com/punkable/booki-pulso/releases) · [Guía de uso](docs/edicion.md) · [Cambios](docs/0.1.2.md) · [Privacidad](docs/privacidad.md)
 
 ## Empezar desde tu Booki
 
 1. Actualiza tu instalación desde **Ajustes → Actualizar Booki**. Si aún no tienes Booki, [descarga el instalador oficial](https://github.com/punkable/booki/releases).
 2. En **Ajustes → Complementos** activa Pulso, Estudio o ambos. En la pestaña de cada uno pulsa **Instalar**. Booki descarga el ejecutable correspondiente y verifica el manifiesto firmado. Puedes hacerlo sin iniciar sesión en GitHub.
-3. Instala FFmpeg desde el catálogo cuando se solicite. Usa **Actualizar** en cada pestaña para recibir nuevas versiones de los complementos.
+3. Instala FFmpeg desde el catálogo cuando se solicite. Desde Booki 3.0.2, la actualización del dock también busca versiones de los complementos activos que ya instalaste. Puedes usar **Actualizar** en cada pestaña en cualquier momento.
 4. Para probar sin capturar datos reales, usa **Ensayar con Pulso**. Abre **Estudio → Abrir editor → Tomas** y elige una grabación de ensayo. **F11** ocupa el monitor y **Espacio** reproduce o pausa.
 
 ## Del dock al montaje

@@ -95,18 +95,23 @@ pub fn report() -> io::Result<String> {
             .sum::<u64>() as f64
             / 1024.
     };
-    let install = std::env::current_exe()?;
+    // Booki knows which versioned slots are active. Only sizes are passed,
+    // never paths from preferences or projects.
+    let size = |name| {
+        std::env::var(name)
+            .ok()?
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0)
+    };
     let mut report = String::new();
-    for (label, file) in [
-        ("Booki", "../booki-dock.exe"),
-        ("Pulso", "booki-pulso.exe"),
-        ("Estudio", "booki-estudio.exe"),
+    for (label, bytes) in [
+        ("Booki", size("PULSO_DOCK_BYTES")),
+        ("Pulso", size("PULSO_WORKER_BYTES")),
+        ("Estudio", Some(std::env::current_exe()?.metadata()?.len())),
     ] {
-        if let Ok(meta) = install.with_file_name(file).metadata() {
-            report.push_str(&format!(
-                "{label}    {:.2} MiB\n",
-                meta.len() as f64 / 1048576.
-            ));
+        if let Some(bytes) = bytes {
+            report.push_str(&format!("{label}    {:.2} MiB\n", bytes as f64 / 1048576.));
         }
     }
     if let Some(folder) = std::env::var_os("PULSO_LIBRARY")
@@ -119,7 +124,7 @@ pub fn report() -> io::Result<String> {
         ));
     }
     Ok(format!(
-        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB de 4096 KiB\nProxies    {:.1} MiB de 4096 MiB\n\nSe cuentan los ejecutables y hasta 20 000 entradas en la carpeta de grabación actual. Los proyectos y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
+        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB de 4096 KiB\nProxies    {:.1} MiB de 4096 MiB\n\nSe cuentan los ejecutables y hasta 20 000 entradas en las carpetas de grabación activas. Los proyectos y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
         usage("recovery", "pulso"),
         usage("cache", "peaks"),
         usage("proxies", "mp4") / 1024.
@@ -200,6 +205,11 @@ fn recordings(dir: &Path) -> u64 {
         .sum()
 }
 pub fn takes(dir: &Path) -> Vec<PathBuf> {
+    let alternate = std::env::var_os("PULSO_LIBRARY_ALT").map(PathBuf::from);
+    combined_takes(dir, alternate.as_deref())
+}
+
+fn combined_takes(dir: &Path, alternate: Option<&Path>) -> Vec<PathBuf> {
     fn scan(dir: &Path, level: u8, budget: &mut usize, all: &mut Vec<(SystemTime, PathBuf)>) {
         for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             if *budget == 0 {
@@ -237,7 +247,11 @@ pub fn takes(dir: &Path) -> Vec<PathBuf> {
         }
     }
     let mut all = Vec::new();
-    scan(dir, 0, &mut 20000, &mut all);
+    let mut budget = 20000;
+    scan(dir, 0, &mut budget, &mut all);
+    if let Some(second) = alternate.filter(|p| p.is_absolute() && *p != dir) {
+        scan(second, 0, &mut budget, &mut all);
+    }
     all.sort_unstable_by(|a, b| b.cmp(a));
     all.into_iter().map(|(_, p)| p).collect()
 }
@@ -282,4 +296,19 @@ pub fn clear_proxies() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn library_includes_local_sessions_only_once() {
+    let root = booki_media::folder(&std::env::temp_dir(), "takes-test").unwrap();
+    let alt = root.join("alternate");
+    for path in [&root, &alt] {
+        let session = path.join("Pantalla 2026-12-28");
+        fs::create_dir_all(&session).unwrap();
+        fs::write(session.join("Pantalla · Día · Toma 001.mp4"), [0; 42]).unwrap();
+    }
+    assert_eq!(combined_takes(&root, Some(&alt)).len(), 2);
+    assert_eq!(combined_takes(&root, Some(&root)).len(), 1);
+    assert_eq!(combined_takes(&root, Some(Path::new("relative"))).len(), 1);
+    fs::remove_dir_all(root).unwrap();
 }
