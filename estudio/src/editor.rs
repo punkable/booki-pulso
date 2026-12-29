@@ -45,8 +45,10 @@ use booki_estudio::{
 const ROW: i32 = 66;
 mod grade;
 mod inspector;
+mod mixer;
 mod monitor;
 mod native;
+mod proxies;
 use native::*;
 mod view;
 #[cfg(test)]
@@ -172,6 +174,8 @@ struct Editor {
     grade: grade::Grading,
     entry_drag: Option<inspector::EntryDrag>,
     solo: Option<u8>,
+    mixer: mixer::Mixer,
+    proxies: proxies::Proxies,
     focus_view: bool,
     zoom_drag: Option<u64>,
     scroll: usize,
@@ -202,7 +206,8 @@ struct Editor {
 thread_local! {static APP:RefCell<Option<Editor>>=const{RefCell::new(None)};}
 impl Editor {
     fn autosave(&mut self) -> bool {
-        if self.grade.drag.is_some()
+        if self.mixer.drag.is_some()
+            || self.grade.drag.is_some()
             || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.drag.is_some()
@@ -344,7 +349,7 @@ impl Editor {
                     return;
                 }
             }
-            Ok(Ok(Done::Cleared)) => self.status = "Caché de ondas vaciada.",
+            Ok(Ok(Done::Cleared)) => self.status = "Caché seleccionada vaciada.",
             Ok(Ok(Done::Lut(color))) => {
                 self.checkpoint();
                 self.notes.grade.color = color;
@@ -360,6 +365,8 @@ impl Editor {
                 self.grade = Default::default();
                 self.notes = notes;
                 self.clips = clips;
+                self.proxies = Default::default();
+                self.mixer = Default::default();
                 self.zoom = 1;
                 self.format = format;
                 self.undo.clear();
@@ -396,7 +403,8 @@ impl Editor {
         }
     }
     fn action(&mut self, hwnd: HWND, id: usize) {
-        if self.grade.drag.is_some()
+        if self.mixer.drag.is_some()
+            || self.grade.drag.is_some()
             || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.job.is_some()
@@ -404,6 +412,28 @@ impl Editor {
             || self.scrub.is_some()
         {
             return;
+        }
+        if id == 97 {
+            self.proxies.panel = true;
+            return;
+        }
+        if id == 3100 {
+            self.mixer.open = !self.mixer.open;
+            self.grade.open = false;
+            self.grade.compare = false;
+            self.text_panel = false;
+            self.animation = false;
+            if self.mixer.open
+                && !self.clips.get(self.selected).is_some_and(|v| v.audio)
+                && let Some(i) = self.clips.iter().position(|v| v.audio)
+            {
+                self.selected = i;
+            }
+            self.schedule(hwnd);
+            return;
+        }
+        if matches!(id, 3000..=3002 | 18 | 19 | 37) {
+            self.mixer.open = false;
         }
         if id >= 3000 {
             self.grade_action(hwnd, id);
@@ -738,7 +768,8 @@ impl Editor {
         (px(c.at), px(c.finish()).max(px(c.at) + 8))
     }
     fn down(&mut self, hwnd: HWND, x: i32, y: i32, right: bool) {
-        if self.grade.drag.is_some()
+        if self.mixer.drag.is_some()
+            || self.grade.drag.is_some()
             || self.curve_drag.is_some()
             || self.transform.is_some()
             || self.job.is_some()
@@ -748,6 +779,10 @@ impl Editor {
             return;
         }
         let top = self.top();
+        if self.mixer.open && (54..top - 146).contains(&y) {
+            self.mixer_click(hwnd, x, y, right);
+            return;
+        }
         if right
             && self.grade.open
             && let Some(id @ 3020..=3031) = self.hit(x, y)
@@ -1220,6 +1255,23 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
         {
             return true;
         }
+        WM_TIMER if w == 9 => ui.check_copies(hwnd),
+        WM_KEYDOWN if ui.proxies.panel => {
+            if w == 27 {
+                ui.proxies.panel = false
+            }
+        }
+        WM_LBUTTONDOWN if ui.proxies.panel => ui.proxy_click(hwnd, x, y),
+        WM_RBUTTONUP | WM_MOUSEWHEEL | WM_MOUSEMOVE if ui.proxies.panel => return true,
+        WM_MOUSEMOVE if ui.mixer.drag.is_some() => ui.move_mix(x, y, false),
+        WM_LBUTTONUP | WM_CAPTURECHANGED | WM_CANCELMODE if ui.mixer.drag.is_some() => {
+            ui.end_mix(hwnd, msg == WM_LBUTTONUP)
+        }
+        WM_KEYDOWN | WM_MOUSEWHEEL | WM_LBUTTONDOWN | WM_RBUTTONUP if ui.mixer.drag.is_some() => {
+            if msg == WM_KEYDOWN && w == 27 {
+                ui.end_mix(hwnd, false)
+            }
+        }
         WM_MOUSEMOVE if ui.entry_drag.is_some() => {
             if let Some(drag) = ui.entry_drag.as_mut()
                 && (drag.pointer.is_some() || (x - drag.from.0).abs() + (y - drag.from.1).abs() > 6)
@@ -1292,6 +1344,15 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 ui.end_grade(hwnd, false)
             }
         }
+        WM_KEYDOWN
+            if w == 65
+                && !ui.focus_view
+                && l & (1 << 30) == 0
+                && unsafe { GetKeyState(17) } >= 0 =>
+        {
+            ui.action(hwnd, 3100)
+        }
+        WM_KEYDOWN if w == 27 && ui.mixer.open && !ui.focus_view => ui.action(hwnd, 3100),
         WM_KEYDOWN
             if w == 67
                 && !ui.focus_view
@@ -1619,6 +1680,8 @@ fn new_editor(exe: PathBuf, format: Export) -> Editor {
         grade: Default::default(),
         entry_drag: None,
         solo: None,
+        mixer: Default::default(),
+        proxies: Default::default(),
         focus_view: false,
         zoom_drag: None,
         scroll: 0,

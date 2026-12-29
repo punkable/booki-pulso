@@ -116,7 +116,8 @@ impl Clip {
         true
     }
     pub(super) fn valid_keys(&self) -> bool {
-        (100..=2000).contains(&self.entry_ms)
+        self.mix.valid(self.duration)
+            && (100..=2000).contains(&self.entry_ms)
             && self.curve.handles().0 <= 100
             && self.curve.handles().1 <= 100
             && (-180..=180).contains(&self.angle)

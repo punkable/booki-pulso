@@ -476,6 +476,51 @@ pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
         SendMessageW(hwnd, WM_KEYDOWN, 39, 0);
         pump_until(|ui| ui.player.ready() && ui.player.pos == ui.notes.time(67));
         snap("f067.png");
+        press(38);
+        press(97);
+        assert!(check(|ui| ui.proxies.panel));
+        let (cw, ch) = APP.with(|app| {
+            let app = app.borrow();
+            let ui = app.as_ref().unwrap();
+            (ui.width / 2, ui.height / 2)
+        });
+        button(cw - 140, ch + 76);
+        pump_until(|ui| !ui.proxies.busy);
+        assert!(check(|ui| ui.proxies.enabled));
+        snap("proxy.png");
+        SendMessageW(hwnd, WM_KEYDOWN, 27, 0);
+        press(3100);
+        assert!(check(|ui| ui.mixer.open));
+        let (graph, strip, b) = APP.with(|app| {
+            let app = app.borrow();
+            let ui = app.as_ref().unwrap();
+            (ui.mix_graph(), ui.strips()[0].1, ui.top() - 162)
+        });
+        button(strip.left + 31, strip.top + 66);
+        button(strip.left + 55, (strip.top + 100 + strip.bottom - 71) / 2);
+        assert!(check(
+            |ui| ui.clips[0].mix.pan < 0 && ui.clips[0].mix.level < 80
+        ));
+        let ww = graph.right - graph.left;
+        button(graph.left + 30, b - 20);
+        button(graph.left + ww / 3, b - 20);
+        for (t, g) in [(33, 115), (46, 45), (62, 45), (72, 123)] {
+            button(
+                graph.left + t * ww / 100,
+                graph.bottom - g * (graph.bottom - graph.top) / 200,
+            );
+        }
+        assert!(check(|ui| ui.clips[0].mix.points.len() == 8));
+        pump_until(|ui| ui.player.ready());
+        snap("automation.png");
+        press(6);
+        pump_until(|ui| ui.player.playing && ui.player.pos > 1390 && ui.player.peaks()[0] > 0);
+        snap("mixer.png");
+        press(6);
+        press(3000);
+        assert!(check(|ui| !ui.mixer.open));
+        pump_until(|ui| ui.player.ready());
+        snap("mix-edit.png");
         SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
         assert!(check(|ui| ui.restore.is_none()));
         DestroyWindow(hwnd);

@@ -13,6 +13,8 @@ pub(super) struct Player {
     slow: u8,
     measure: Option<(Instant, u64, u64)>,
     pub measured: u64,
+    levels: Vec<[u16; 2]>,
+    upcoming: Vec<[u16; 2]>,
     drag_at: Option<Instant>,
     pub drag_dirty: bool,
     requested: Option<Instant>,
@@ -36,7 +38,11 @@ impl Player {
         std::thread::spawn(move || {
             use windows_sys::Win32::Media::{timeBeginPeriod, timeEndPeriod};
             let precise = unsafe { timeBeginPeriod(1) } == 0;
-            let step = std::time::Duration::from_secs_f64(1. / rate as f64);
+            // Recheck the transport halfway through a 60 Hz interval. An early
+            // wakeup no longer costs a full frame. Unchanged samples skip painting.
+            let step = std::time::Duration::from_secs_f64(
+                1. / if rate == 60 { 120. } else { rate as f64 },
+            );
             let mut next = Instant::now();
             loop {
                 next += step;
@@ -62,6 +68,17 @@ impl Player {
         if let Some(clock) = &self.clock {
             clock.store(false, Ordering::Relaxed);
         }
+    }
+    pub fn peaks(&self) -> [u16; 2] {
+        if self.playing
+            && let Some(v) = &self.current
+        {
+            let i = (self.pos.saturating_sub(v.at) / 20) as usize;
+            if let Some(peak) = self.levels.get(i) {
+                return *peak;
+            }
+        }
+        [0; 2]
     }
     pub fn frame_index(&self) -> Option<(u64, u64)> {
         self.current.as_ref().map(|v| (v.at, v.sample(self.pos)))
@@ -239,6 +256,7 @@ impl Editor {
                 && self.scrub.is_none()
                 && self.drag.is_none());
         let (exe, format, mut clips) = (self.exe.clone(), self.format, self.clips.clone());
+        let proxies = self.proxies.copies();
         if playing && let Some(track) = self.solo {
             for clip in &mut clips {
                 if clip.track != Some(track) {
@@ -251,6 +269,15 @@ impl Editor {
             let _guard = DECODE.lock().unwrap_or_else(|e| e.into_inner());
             if ticket.strong_count() == 0 {
                 return;
+            }
+            if playing || jog.is_some() {
+                for c in clips.iter_mut().filter(|c| c.video) {
+                    for proxy in &proxies {
+                        if proxy.attach(c) {
+                            break;
+                        }
+                    }
+                }
             }
             if playing {
                 let stream = booki_estudio::timeline::Stream { rate, wide, grade };
@@ -301,6 +328,21 @@ impl Editor {
                             p.slow = 0;
                         }
                     }
+                    p.upcoming = v
+                        .pcm
+                        .chunks(192 * 20)
+                        .map(|data| {
+                            let mut peak = [0u16; 2];
+                            for s in data.as_chunks::<4>().0 {
+                                for i in 0..2 {
+                                    peak[i] = peak[i].max(
+                                        i16::from_le_bytes([s[i * 2], s[i * 2 + 1]]).unsigned_abs(),
+                                    )
+                                }
+                            }
+                            peak
+                        })
+                        .collect();
                     if let Some(sound) = &p.sound {
                         sound.queue(std::mem::take(&mut v.pcm), v.end - v.at);
                     }
@@ -357,6 +399,7 @@ impl Editor {
             self.status = "Pausa    ·    Espacio para reproducir";
             return;
         }
+        p.levels = std::mem::take(&mut p.upcoming);
         if p.sound.is_none() && self.clips.iter().any(|c| c.audio) {
             let sound = Output::start();
             sound.queue(std::mem::take(&mut chunk.pcm), chunk.end - chunk.at);

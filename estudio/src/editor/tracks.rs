@@ -172,7 +172,12 @@ impl Editor {
                         .copied()
                         .unwrap_or(0)
                 });
-            let amp = i32::from(peak) * i32::from(clip.gain);
+            let amp = i32::from(peak)
+                * if clip.muted {
+                    100
+                } else {
+                    clip.level_at(start / 8).round() as i32
+                };
             let height = if film { 8 } else { 14 };
             // Compress the *drawing* range only, so quieter dialogue is visible.
             let v = ((amp as f32 / 12800.).sqrt() * height as f32 * 1.45)

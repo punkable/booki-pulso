@@ -19,7 +19,14 @@ impl Editor {
         self.height * 3 / 5 + ((self.height - 800) / 3).clamp(0, 96)
     }
     pub fn top(&self) -> i32 {
-        (self.base_top() + self.layout.split).clamp(408, (self.height - 108).max(408))
+        (self.base_top() + self.layout.split).clamp(
+            if self.mixer.open {
+                (self.height - 108).clamp(492, 564)
+            } else {
+                408
+            },
+            (self.height - 108).max(492),
+        )
     }
     pub(super) fn transport_bar(&self) -> RECT {
         if self.focus_view {
@@ -167,9 +174,19 @@ impl Editor {
                 );
                 put(
                     15,
-                    rect(m, b - 42, 180 + d, 29),
-                    "Recuperaciones",
-                    "\u{e81c}",
+                    rect(m, b - 42, 92 + d, 29),
+                    if d >= 45 {
+                        "Recuperaciones"
+                    } else {
+                        "Recuperar"
+                    },
+                    "",
+                );
+                put(
+                    97,
+                    rect(m + 96 + d, b - 42, 84, 29),
+                    self.proxies.label(),
+                    "",
                 );
             } else {
                 put(28, rect(m, 113, 140 + d, 34), "Transcribir", "\u{e8d6}");
@@ -406,6 +423,9 @@ impl Editor {
             .map(|b| b.area)
     }
     pub fn hit(&self, x: i32, y: i32) -> Option<usize> {
+        if self.mixer.open && (54..self.top() - 146).contains(&y) {
+            return Some(3101);
+        }
         if self.text_panel {
             if let Some((i, _)) = self.transcript_rows().find(|(_, r)| inside(*r, x, y)) {
                 return Some(200 + i);
@@ -443,7 +463,7 @@ impl Editor {
             .find(|b| inside(b.area, x, y))
             .map(|b| b.id)
     }
-    fn picture(&self, c: Canvas, target: RECT, v: &booki_estudio::timeline::Preview) {
+    pub fn picture(&self, c: Canvas, target: RECT, v: &booki_estudio::timeline::Preview) {
         c.display(
             target,
             v.frame(self.player.pos),
@@ -490,6 +510,10 @@ impl Editor {
     }
     fn moving(&self, c: Canvas) {
         let (w, b, d) = (self.width, self.top() - 80, self.side());
+        if self.mixer.open {
+            self.progress(c);
+            return;
+        }
         let avail = (w - 476 - 2 * d, b - 162);
         let screen = self.screen();
         if let Some(v) = &self.player.current {
@@ -538,10 +562,14 @@ impl Editor {
             && self.entry_drag.is_none()
             && self.library.is_none()
             && !(self.animation && !self.graph_open)
-            && (self.hover.is_none() || self.hover == Some(6))
+            && !self.proxies.panel
+            && (self.hover.is_none() || matches!(self.hover, Some(6 | 3101)))
             && c.backdrop(|c| self.workspace(c, true)).is_ok()
         {
             self.moving(c);
+            if self.mixer.open {
+                self.mix_panel(c);
+            }
             self.meter(c);
             self.playhead(c);
         } else {
@@ -570,8 +598,10 @@ impl Editor {
             format!("Auto · {} s", self.auto)
         };
         let tone = if self.pending_save { GOLD } else { MINT };
-        c.block(rect(608, 23, 7, 7), tone, 4);
-        c.text(rect(624, 10, (w - 994).min(130), 34), &auto, DIM, 12);
+        if w >= 1740 {
+            c.block(rect(608, 23, 7, 7), tone, 4);
+            c.text(rect(624, 10, (w / 2 - 792).min(130), 34), &auto, DIM, 12);
+        }
         if !cached {
             self.meter(c);
         }
@@ -796,7 +826,7 @@ impl Editor {
                 c.text(rect(x, 117, 180, 30), "Selecciona una capa", DIM, 14);
             }
         }
-        if !self.grade.open {
+        if !self.grade.open && !self.mixer.open {
             self.inspect(c);
         }
         c.block(rect(w / 2 - 26, b - 4, 52, 3), LINE, 1);
@@ -1183,6 +1213,11 @@ impl Editor {
                 )
             });
         let tip = match self.hover {
+            Some(97) => "Crear copias ligeras para editar. Se conserva la calidad de exportación.",
+            Some(3100) => "Mezclador, balance y automatización   ·   A",
+            Some(3101) => {
+                "Nivel estimado por pista  ·  Salida estéreo medida en la mezcla  ·  Clic derecho para restablecer"
+            }
             Some(3001) => "Color y película   ·   C",
             Some(3009) => {
                 "Comparar la corrección de color sin alterar la textura ni el archivo final"
@@ -1287,7 +1322,13 @@ impl Editor {
             if self.dirty { GOLD } else { DIM },
             13,
         );
+        if self.mixer.open && !cached {
+            self.mix_panel(c);
+        }
         self.entry_overlay(c);
+        if self.proxies.panel {
+            self.proxy_overlay(c);
+        }
         if let Some(lib) = &self.library {
             if let Some((x, y)) = lib.drag {
                 let valid = (LEFT..w).contains(&x) && (self.top()..h - 28).contains(&y);

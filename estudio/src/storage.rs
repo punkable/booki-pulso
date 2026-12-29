@@ -14,7 +14,7 @@ pub fn root() -> Option<PathBuf> {
     path.is_absolute()
         .then(|| path.join("Booki").join("Estudio"))
 }
-fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
+pub(crate) fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut items = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -111,9 +111,10 @@ pub fn report() -> io::Result<String> {
         ));
     }
     Ok(format!(
-        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB de 4096 KiB\n\nSe cuentan los ejecutables y hasta 20 000 entradas en la carpeta de grabación actual. Los proyectos y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
+        "{report}\nRecuperación    {:.1} KiB\nCaché de ondas    {:.1} KiB de 4096 KiB\nProxies    {:.1} MiB de 4096 MiB\n\nSe cuentan los ejecutables y hasta 20 000 entradas en la carpeta de grabación actual. Los proyectos y exportaciones quedan aparte.\n\n¿Vaciar solo la caché de ondas?",
         usage("recovery", "pulso"),
-        usage("cache", "peaks")
+        usage("cache", "peaks"),
+        usage("proxies", "mp4") / 1024.
     ))
 }
 pub fn clear() -> io::Result<()> {
@@ -261,4 +262,16 @@ fn cache_listing_never_includes_projects_or_unrelated_files() {
     let found = files(&dir, "peaks");
     assert_eq!(found, vec![dir.join("0000000000000001.peaks")]);
     fs::remove_dir_all(dir).unwrap();
+}
+pub fn clear_proxies() -> io::Result<()> {
+    let dir = root().ok_or(io::ErrorKind::NotFound)?.join("proxies");
+    for f in files(&dir, "mp4") {
+        if f.file_stem()
+            .and_then(|s| s.to_str())
+            .is_some_and(|s| s.len() == 16)
+        {
+            fs::remove_file(f)?
+        }
+    }
+    Ok(())
 }

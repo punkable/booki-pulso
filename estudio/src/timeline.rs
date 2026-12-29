@@ -5,6 +5,10 @@ use crate::{
     notes::Notes,
 };
 mod edit;
+mod mix;
+mod proxy;
+pub use mix::Mix;
+pub use proxy::Proxy;
 mod stream;
 use booki_media::{ffmpeg, folder, probe, publish, run};
 pub use edit::*;
@@ -21,6 +25,8 @@ pub use stream::Stream;
 #[serde(deny_unknown_fields)]
 pub struct Clip {
     path: PathBuf,
+    #[serde(skip)]
+    proxy: Option<PathBuf>,
     duration: u64,
     #[serde(default)]
     pub track: Option<u8>,
@@ -38,6 +44,8 @@ pub struct Clip {
     pub video: bool,
     pub audio: bool,
     pub gain: u16,
+    #[serde(default, skip_serializing_if = "Mix::flat")]
+    pub mix: Mix,
     #[serde(default)]
     pub muted: bool,
     #[serde(default)]
@@ -205,6 +213,8 @@ impl Clip {
             muted: false,
             audio,
             gain: 100,
+            mix: Mix::default(),
+            proxy: None,
             keys: vec![],
             denoise: false,
             voice: false,
@@ -226,12 +236,13 @@ impl Clip {
         };
 
         format!(
-            "asetpts=PTS-STARTPTS,aresample=48000,{noise}{voice}volume={:.2}",
+            "asetpts=PTS-STARTPTS,aresample=48000,{noise}{voice}volume={:.4}{}",
             if self.muted {
                 0.
             } else {
-                f32::from(self.gain) / 100.
-            }
+                f32::from(self.gain) * f32::from(self.mix.level) / 10000.
+            },
+            self.mix.filter(self.start)
         )
     }
     /// A user-requested comparison of the first four seconds after the trim.
@@ -377,6 +388,7 @@ pub fn render_document(
             || c.start >= c.end
             || c.at > 86_400_000
             || !c.valid_keys()
+            || !c.mix.valid(c.duration)
             || c.gain > 200
             || (!c.audio && !c.video)
     }) {
@@ -554,7 +566,14 @@ fn compose(
             std::env::var("PULSO_ENCODER").as_deref(),
             Ok("cpu" | "software")
         );
-    for (i, (c, elapsed, hold, skip, transition)) in layers.into_iter().enumerate() {
+    let mut index = 0;
+    for (c, elapsed, hold, skip, transition) in layers {
+        let i = index;
+        index += 1;
+        let proxy = c
+            .proxy
+            .as_ref()
+            .filter(|_| !export && !still && accel && c.video);
         if accelerate && c.video && c.end - c.start >= 500 {
             cmd.args(["-hwaccel", "auto"]);
         }
@@ -569,7 +588,25 @@ fn compose(
             "file",
             "-i",
         ])
-        .arg(&c.path);
+        .arg(proxy.unwrap_or(&c.path));
+        let audio_input = if c.audio && proxy.is_some() {
+            index += 1;
+            cmd.args([
+                "-threads",
+                "1",
+                "-ss",
+                &format!("{}ms", c.start),
+                "-t",
+                &format!("{}ms", c.end - c.start),
+                "-protocol_whitelist",
+                "file",
+                "-i",
+            ])
+            .arg(&c.path);
+            i + 1
+        } else {
+            i
+        };
         if c.video {
             let chain = if c.inset {
                 format!(
@@ -630,7 +667,7 @@ fn compose(
         }
         if c.audio {
             graph.push_str(&format!(
-                ";[{i}:a:0]{},adelay={}:all=1[a{i}]",
+                ";[{audio_input}:a:0]{},adelay={}:all=1[a{i}]",
                 c.filters(),
                 c.at
             ));
@@ -784,6 +821,7 @@ pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, 
             || c.end.saturating_sub(c.start) < MIN
             || c.at > 86400000
             || !c.valid_keys()
+            || !c.mix.valid(c.duration)
             || c.gain > 200
             || !(c.audio || c.video)
         {
@@ -985,10 +1023,12 @@ pub fn project_preview(
         })
     };
     match decode(pass) {
-        Err(_) if !still && duration >= 500 => decode(Pass {
-            accel: false,
-            ..pass
-        }),
+        Err(_) if !still && (duration >= 500 || clips.iter().any(|c| c.proxy.is_some())) => {
+            decode(Pass {
+                accel: false,
+                ..pass
+            })
+        }
         other => other,
     }
 }
@@ -1033,6 +1073,8 @@ mod tests {
             audio: true,
             muted: false,
             gain: 100,
+            mix: Mix::default(),
+            proxy: None,
             keys: vec![],
             denoise: false,
             voice: false,

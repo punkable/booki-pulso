@@ -47,18 +47,30 @@ impl Editor {
     pub fn work_tabs(&self) -> Vec<(usize, RECT, &'static str)> {
         let w = self.width;
         if w >= 1740 {
-            return ["Montaje", "Color", "Texto"]
-                .into_iter()
-                .enumerate()
-                .map(|(i, t)| (3000 + i, rect(w / 2 - 145 + i as i32 * 98, 9, 94, 35), t))
-                .collect();
+            return [
+                (3000, "Montaje"),
+                (3100, "Mezcla"),
+                (3001, "Color"),
+                (3002, "Texto"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (id, t))| (id, rect(w / 2 - 164 + i as i32 * 82, 9, 79, 35), t))
+            .collect();
         }
-        let d = self.side();
-        vec![(
-            3001,
-            rect(236 + d, 70, 102, 27),
-            if self.grade.open { "Montaje" } else { "Color" },
-        )]
+        let mut tabs = vec![(
+            3100,
+            rect(601, 9, 95, 35),
+            if self.mixer.open { "Montaje" } else { "Mezcla" },
+        )];
+        if !self.mixer.open {
+            tabs.push((
+                3001,
+                rect(236 + self.side(), 70, 102, 27),
+                if self.grade.open { "Montaje" } else { "Color" },
+            ));
+        }
+        tabs
     }
     pub fn grade_boxes(&self) -> Vec<(usize, RECT)> {
         let (m, x, d) = self.columns();
@@ -224,7 +236,8 @@ impl Editor {
     pub fn work_header(&self, c: Canvas) {
         for (id, r, t) in self.work_tabs() {
             let active = match id {
-                3000 => !self.grade.open && !self.text_panel,
+                3000 => !self.grade.open && !self.text_panel && !self.mixer.open,
+                3100 => self.mixer.open,
                 3001 => self.grade.open,
                 _ => self.text_panel,
             };

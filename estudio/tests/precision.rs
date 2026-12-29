@@ -92,5 +92,80 @@ fn timeline_precision() {
             && tone(&muted.pcm, 220.) > 100.
             && tone(&muted.pcm, 440.) > 100.
     );
+    // An envelope is anchored to the original and drives both seek and export.
+    let mut source = vec![tracks[1].clone()];
+    let c = &mut source[0];
+    c.mix.pan = 100;
+    c.mix.level = 80;
+    assert!(c.fade_audio(true, 1000));
+    assert!(c.fade_audio(false, 500));
+    let (left, right) = c.split(500).unwrap();
+    assert_eq!(right.level_at(right.start), 40.);
+    assert_eq!(left.level_at(250), 20.);
+    let sample = |clips: &[Clip], at| {
+        project_preview(
+            &exe,
+            format,
+            clips,
+            at,
+            View::Stream(60),
+            Default::default(),
+        )
+        .unwrap()
+    };
+    let env = sample(&source, 0);
+    let channel = |pcm: &[u8], index: usize| {
+        pcm.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|v| i16::from_le_bytes([v[index * 2], v[index * 2 + 1]]).unsigned_abs())
+            .max()
+            .unwrap()
+    };
+    assert_eq!(channel(&env.pcm, 0), 0);
+    assert!(channel(&env.pcm[..19200], 1) < 400 && channel(&env.pcm[172800..], 1) > 1500);
+    let mid = sample(&source, 500);
+    assert!((850..1600).contains(&channel(&mid.pcm[..1920], 1)));
+    let cache = dir.join("copies");
+    let flag = std::sync::atomic::AtomicBool::new(false);
+    let proxy = Proxy::build(&exe, &source[0], &cache, &flag).unwrap();
+    let mut copies = source.clone();
+    assert!(proxy.attach(&mut copies[0]));
+    assert_eq!(sample(&copies, 0).pcm, env.pcm);
+    assert_eq!(
+        Proxy::build(&exe, &source[0], &cache, &flag)
+            .unwrap()
+            .size(),
+        proxy.size()
+    );
+    let project = dir.join("Automation.pulso");
+    save_document(&project, format, &copies, &notes).unwrap();
+    assert!(
+        !std::fs::read_to_string(&project)
+            .unwrap()
+            .contains("copies")
+    );
+    assert_eq!(
+        load_document(&exe, &project).unwrap().1[0].mix,
+        source[0].mix
+    );
+    std::fs::remove_dir_all(cache).unwrap();
+    assert!(!proxy.applies(&source[0]));
+    assert_eq!(sample(&copies, 0).pcm, env.pcm);
+    let movie = dir.join("Automation.mp4");
+    render_document(&exe, &movie, format, &copies, &notes).unwrap();
+    let out = std::process::Command::new(&exe)
+        .args(["-v", "error", "-i"])
+        .arg(&movie)
+        .args(["-vn", "-ar", "48000", "-ac", "2", "-f", "s16le", "pipe:1"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    assert!(
+        channel(&out.stdout, 0) < 30
+            && channel(&out.stdout[..19200], 1) < 420
+            && channel(&out.stdout[192000..226560], 1) > 1500
+            && channel(&out.stdout[566400..], 1) < 480
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
