@@ -1,7 +1,9 @@
 name: Primary screen check
 on:
+  workflow_dispatch:
   push:
-    branches: [fix/pulso-screen]
+    branches: [main, fix/pulso-screen]
+    paths: ["pulso/**", "media/**", "tests/desktop.py", ".github/workflows/screen.yml"]
 permissions:
   contents: read
 jobs:

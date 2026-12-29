@@ -8,7 +8,8 @@
 
 Fija **Pulso** una sola vez desde la galería de widgets o desde cualquiera de los dos complementos. El capibara cambia el dock de modo sin iniciar la captura. El fondo y las esquinas siguen los ajustes del dock.
 
-- **Círculo rojo** abre la preparación de la toma. Revisa la pantalla, la visibilidad de Booki y las fuentes de audio antes de confirmar.
+- **Círculo rojo** abre el menú de grabación en Booki 3.0.1. Comprueba el audio, la resolución y los fps en la cabecera. Selecciona **Grabar pantalla completa (principal)** para empezar de inmediato. **Elegir ventana o juego** abre un selector independiente. Cancelar el selector te devuelve a los mandos.
+- Si falla el inicio, pulsa de nuevo el círculo rojo. **Pantalla sin audio · 1080p/30 · CPU** prueba la pantalla principal sin cambiar tus preferencias. Para incluir sonido en la siguiente sesión, vuelve a elegir la opción habitual. Si el aviso menciona la carpeta, elige una ubicación con permiso de escritura en Ajustes → Pulso.
 - **Claqueta** abre Estudio. Cada complemento se muestra solo si está habilitado.
 - **Pausa** conserva el vídeo y cambia a reanudar. **Tijeras** cierra la toma y deja preparada la siguiente. **Cuadrado rojo** finaliza la sesión.
 - **Cuadrícula** vuelve a tus aplicaciones sin detener la toma. Pulsa el widget para recuperar los controles.

@@ -77,3 +77,13 @@ with tempfile.TemporaryDirectory() as temp:
     assert result.returncode and result.stdout.strip() == b"ERROR FOLDER"
     assert not result.stderr
     print("Unwritable destination reported without local paths")
+
+with tempfile.TemporaryDirectory() as temp:
+    # A non-existent device with the explicit stop policy must not silently
+    # switch to a different sound source or leave unconfirmed recordings.
+    env = dict(os.environ, PULSO_OUTPUT="0" * 64, PULSO_PC_LOSS="stop")
+    result = sp.run([sys.argv[1], "--primary", shutil.which("ffmpeg"), temp,
+                     "30", "1080", "pc"], env=env, capture_output=True, timeout=25)
+    assert result.returncode and result.stdout.strip() == b"ERROR AUDIO"
+    assert not result.stderr and not list(Path(temp).iterdir())
+    print("Missing audio endpoint correctly reported and scratch files removed")

@@ -21,6 +21,8 @@ python tests/publication.py
 
 La [prueba de Windows](../.github/workflows/windows.yml) usa FFmpeg verificado, comprueba los ejecutables y automatiza la ventana nativa. Envía un lote local mediante WM_DROPFILES. Antes de publicar, completa la prueba manual con el Explorador, un equipo con GPU, salida de audio, micrófono y dos monitores. Comprueba la recuperación y la exportación con un proyecto de prueba.
 
+La prueba [de pantalla principal](../.github/workflows/screen.yml) abre una ventana verde en un escritorio desechable de Windows y comprueba los fotogramas del MP4. Solo se ejecuta en un equipo alojado por GitHub. Los vídeos y el audio temporales se eliminan sin subirlos. Comprueba la presencia de la pista de audio, no la respuesta de un altavoz o micrófono físico.
+
 ## Actualizaciones desde Booki 3
 
 En Ajustes abre la pestaña del complemento y pulsa **Instalar** o **Actualizar**. Con el manifiesto firmado, Booki comprobará su compatibilidad y la activará al volver a abrir ese complemento. Puedes restaurar la versión anterior si está disponible. Guarda el proyecto antes de cambiar de versión. Los ajustes personales, las tomas y los proyectos quedan fuera de la instalación.
