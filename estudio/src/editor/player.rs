@@ -420,6 +420,12 @@ impl Editor {
             "Reproduciendo    ·    Espacio para pausar"
         };
         p.started = Some(anchor);
+        // Refresh the strip ahead of the moving viewport at frame zoom.
+        if self.zoom > 1 && self.film.pending.is_none() && self.scrub.is_none() {
+            unsafe {
+                SetTimer(hwnd, 4, 60, None);
+            }
+        }
         if end < len {
             if p.pending.is_none() {
                 self.request(end)

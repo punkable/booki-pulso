@@ -132,6 +132,7 @@ enum Done {
     Clip(Clip),
     Saved,
     Played,
+    Alignment(usize, Option<u64>),
     Transcript(Vec<booki_estudio::notes::Caption>),
     Speech(
         Result<Vec<booki_estudio::notes::Caption>, &'static str>,
@@ -348,6 +349,40 @@ impl Editor {
                     self.job(hwnd, || storage::clear().map(|_| Done::Cleared));
                     return;
                 }
+            }
+            Ok(Ok(Done::Alignment(i, Some(at)))) => {
+                let v = &self.clips[i];
+                let delta = at as i64 - v.at as i64;
+                let next = v.drag(Handle::Move, delta);
+                if self.clips.iter().enumerate().any(|(k, c)| {
+                    k != i && c.track == v.track && c.at < next.finish() && c.finish() > at
+                }) {
+                    self.status = "La posición coincide con otro clip en esta pista.";
+                } else if delta == 0 {
+                    self.status = "El audio ya está sincronizado."
+                } else if unsafe {
+                    MessageBoxW(
+                        hwnd,
+                        wide(&format!(
+                            "¿Desplazar el audio {delta:+} ms para alinearlo con el vídeo?"
+                        ))
+                        .as_ptr(),
+                        wide("Sincronizar por sonido").as_ptr(),
+                        MB_YESNO,
+                    )
+                } == IDYES
+                {
+                    self.checkpoint();
+                    self.clips[i] = next;
+                    self.fit();
+                    self.seek(hwnd, at, false);
+                    self.status = "Audio alineado. Ctrl + Z deshace el ajuste.";
+                } else {
+                    self.status = "Se mantuvo el audio en su posición."
+                }
+            }
+            Ok(Ok(Done::Alignment(_, None))) => {
+                self.status = "No hay una coincidencia clara. Usa Ctrl y las flechas para ajustar."
             }
             Ok(Ok(Done::Cleared)) => self.status = "Caché seleccionada vaciada.",
             Ok(Ok(Done::Lut(color))) => {
@@ -648,11 +683,11 @@ impl Editor {
             }
             6 => {
                 if playing {
-                    if self.focus_view || self.width >= 1440 {
-                        self.seek(hwnd, self.player.pos, false);
-                    } else {
-                        self.status = "Pausa"
-                    }
+                    let last = (length(&self.clips) * self.notes.fps())
+                        .div_ceil(1000)
+                        .saturating_sub(1);
+                    let frame = self.notes.frame(self.player.pos).min(last);
+                    self.seek(hwnd, self.notes.time(frame), false);
                 } else {
                     self.seek(hwnd, self.player.pos, true)
                 }
@@ -972,13 +1007,17 @@ impl Editor {
                     Handle::Left => &edges[..1],
                     _ => &edges[1..],
                 };
-                for mark in [0, d.playhead].into_iter().chain(
-                    self.clips
-                        .iter()
-                        .enumerate()
-                        .filter(|(i, _)| *i != d.index)
-                        .flat_map(|(_, c)| [c.at, c.finish()]),
-                ) {
+                for mark in [0, d.playhead]
+                    .into_iter()
+                    .chain(self.notes.marks.iter().copied())
+                    .chain(
+                        self.clips
+                            .iter()
+                            .enumerate()
+                            .filter(|(i, _)| *i != d.index)
+                            .flat_map(|(_, c)| [c.at, c.finish()]),
+                    )
+                {
                     for edge in handles {
                         let distance = mark.abs_diff(*edge) as f64;
                         if distance < best {
@@ -992,6 +1031,17 @@ impl Editor {
             if matches!(d.handle, Handle::Move) {
                 let track = (self.scroll as i32 + (y - self.top()).div_euclid(ROW))
                     .clamp(0, (MAX - 1) as i32) as u8;
+                if next.track != Some(track)
+                    && next.audio
+                    && let Some(other) = self
+                        .clips
+                        .iter()
+                        .find(|c| c.audio && c.track == Some(track))
+                {
+                    next.mix.pan = other.mix.pan;
+                    next.mix.level = other.mix.level;
+                    next.muted = other.muted;
+                }
                 next.track = Some(track);
             }
             if self.clips.iter().enumerate().any(|(i, c)| {
@@ -1054,6 +1104,9 @@ impl Editor {
                 item(1, "Separar audio", false);
             }
             if c.audio {
+                if !c.video && self.clips.iter().any(|t| t.audio && t.video) {
+                    item(10, "Sincronizar con el sonido del vídeo", false)
+                }
                 item(9, "Escuchar esta capa · 4 s", false);
                 item(2, "Reducir ruido de fondo", c.denoise);
                 item(3, "Mejorar voz", c.voice);
@@ -1083,6 +1136,21 @@ impl Editor {
             DestroyMenu(menu);
             v
         };
+        if choice == 10
+            && let Some(guide) = self
+                .clips
+                .iter()
+                .filter(|t| t.video && t.audio)
+                .min_by_key(|v| v.at.abs_diff(c.at))
+        {
+            let (exe, video, voice) = (self.exe.clone(), guide.clone(), c.clone());
+            self.status = "Buscando coincidencias en los primeros 30 segundos…";
+            self.job(hwnd, move || {
+                booki_estudio::timeline::align_audio(&exe, &video, &voice)
+                    .map(|at| Done::Alignment(i, at))
+            });
+            return;
+        }
         if choice == 9 {
             let exe = self.exe.clone();
             let clip = c.clone();

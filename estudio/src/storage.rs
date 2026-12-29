@@ -11,8 +11,16 @@ use std::{
 };
 pub fn root() -> Option<PathBuf> {
     let path = PathBuf::from(std::env::var_os("LOCALAPPDATA")?);
-    path.is_absolute()
-        .then(|| path.join("Booki").join("Estudio"))
+    path.is_absolute().then(|| {
+        path.join(
+            if std::env::var("BOOKI_MEDIA_ALPHA").as_deref() == Ok("1") {
+                "Booki Alpha"
+            } else {
+                "Booki"
+            },
+        )
+        .join("Estudio")
+    })
 }
 pub(crate) fn files(dir: &Path, ext: &str) -> Vec<PathBuf> {
     let mut items = fs::read_dir(dir)

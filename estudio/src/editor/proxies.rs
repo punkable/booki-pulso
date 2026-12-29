@@ -137,7 +137,15 @@ impl Editor {
         let label = if p.busy {
             format!("Procesando  ·  {} de {}", p.count, p.total)
         } else {
-            format!("{} clips preparados    ·    {:.2} MiB", count, size)
+            format!(
+                "{}    ·    {:.2} MiB",
+                if count == 1 {
+                    "1 clip preparado".into()
+                } else {
+                    format!("{count} clips preparados")
+                },
+                size
+            )
         };
         c.text(rect(x, y + 104, 440, 25), &label, GOLD, -14);
         c.block(rect(x, y + 140, 444, 5), LINE, 2);

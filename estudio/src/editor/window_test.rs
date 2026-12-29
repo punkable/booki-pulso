@@ -520,6 +520,9 @@ pub(super) fn run(mut ui: Editor, tracks: Vec<Clip>) {
         press(3000);
         assert!(check(|ui| !ui.mixer.open));
         pump_until(|ui| ui.player.ready());
+        assert!(check(
+            |ui| ui.player.pos == ui.notes.time(ui.notes.frame(ui.player.pos))
+        ));
         snap("mix-edit.png");
         SendMessageW(hwnd, WM_KEYDOWN, 122, 0);
         assert!(check(|ui| ui.restore.is_none()));

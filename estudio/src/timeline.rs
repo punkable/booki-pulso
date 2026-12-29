@@ -10,6 +10,7 @@ mod proxy;
 pub use mix::Mix;
 pub use proxy::Proxy;
 mod stream;
+mod sync;
 use booki_media::{ffmpeg, folder, probe, publish, run};
 pub use edit::*;
 use serde::{Deserialize, Serialize};
@@ -20,6 +21,7 @@ use std::{
     sync::Arc,
 };
 pub use stream::Stream;
+pub use sync::align_audio;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -388,7 +390,6 @@ pub fn render_document(
             || c.start >= c.end
             || c.at > 86_400_000
             || !c.valid_keys()
-            || !c.mix.valid(c.duration)
             || c.gain > 200
             || (!c.audio && !c.video)
     }) {
@@ -821,7 +822,6 @@ pub fn load_document(exe: &Path, path: &Path) -> io::Result<(Export, Vec<Clip>, 
             || c.end.saturating_sub(c.start) < MIN
             || c.at > 86400000
             || !c.valid_keys()
-            || !c.mix.valid(c.duration)
             || c.gain > 200
             || !(c.audio || c.video)
         {

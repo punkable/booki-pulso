@@ -103,7 +103,7 @@ impl Editor {
                 }
                 let at = frame(clip.at);
                 let first = origin.saturating_sub(at) / stride * stride;
-                let end = last.min(frame(clip.finish()));
+                let end = (last + if stride == 1 { 36 } else { 0 }).min(frame(clip.finish()));
                 if at + first >= end {
                     continue;
                 }

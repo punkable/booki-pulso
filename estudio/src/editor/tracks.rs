@@ -27,11 +27,11 @@ impl Editor {
         );
         if audio {
             let muted = clips().filter(|v| v.audio).all(|v| v.muted);
-            let gain = clips()
+            let active = clips()
                 .find(|v| v.audio && (v.at..v.finish()).contains(&self.player.pos))
                 .or_else(|| clips().find(|v| v.audio))
-                .unwrap()
-                .gain;
+                .unwrap();
+            let gain = u32::from(active.gain) * u32::from(active.mix.level) / 100;
             c.center(
                 rect(16, y + 27, 51, 25),
                 &format!("{}%", gain),
@@ -149,8 +149,10 @@ impl Editor {
         let n = (end - a).max(1) as u64;
         // At frame zoom a millisecond can span several pixels. Keep
         // intermediate positions in eighths until the final lookup.
+        let lo = (a + 7).max(LEFT);
+        let hi = (end - 6).min(self.width);
         let position = |xx: i32| clip.start * 8 + (xx - a) as u64 * (clip.end - clip.start) * 8 / n;
-        for xx in ((a + 7).max(LEFT)..(end - 6).min(self.width)).step_by(step) {
+        for xx in (lo..hi).step_by(step) {
             let start = position(xx);
             let finish = position(xx + step as i32).max(start + 1);
             let peak = detail
@@ -195,6 +197,29 @@ impl Editor {
                 color,
                 0,
             );
+        }
+        if !clip.mix.points.is_empty() && hi - lo > 10 && !film {
+            let at = |x: i32| {
+                (
+                    x,
+                    centre + 13 - (clip.mix.at(position(x) / 8) * 0.13) as i32,
+                )
+            };
+            let mut last = at(lo);
+            for &(ms, level) in &clip.mix.points {
+                if !(clip.start..clip.end).contains(&ms) {
+                    continue;
+                }
+                let x = self.px(clip.at + ms - clip.start);
+                if x <= lo || x >= hi {
+                    continue;
+                }
+                let next = (x, centre + 13 - (level as f32 * 0.13) as i32);
+                c.line(last, next, INK, 1.3);
+                c.block(rect(x - 3, next.1 - 3, 7, 7), INK, 4);
+                last = next;
+            }
+            c.line(last, at(hi), INK, 1.3);
         }
     }
 }

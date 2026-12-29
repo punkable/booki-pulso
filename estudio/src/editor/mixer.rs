@@ -202,8 +202,18 @@ impl Editor {
                 let ms = clip.start
                     + (x.clamp(r.left, r.right) - r.left) as u64 * n / (r.right - r.left) as u64;
                 let v = (200 * (r.bottom - y) / (r.bottom - r.top)).clamp(0, 200) as u16;
-                if let Some(old) = previous.take() {
-                    clip.mix.points.retain(|p| p.0 != old)
+                let mut ms = ms;
+                if let Some(old) = previous.take()
+                    && let Ok(j) = clip.mix.points.binary_search_by_key(&old, |p| p.0)
+                {
+                    let low = if j == 0 {
+                        clip.start
+                    } else {
+                        clip.mix.points[j - 1].0 + 1
+                    };
+                    let high = clip.mix.points.get(j + 1).map_or(clip.end - 1, |p| p.0 - 1);
+                    ms = ms.clamp(low, high);
+                    clip.mix.points.remove(j);
                 }
                 clip.mix.point(ms, v);
                 *previous = Some(ms);
