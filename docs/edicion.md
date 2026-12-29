@@ -8,6 +8,8 @@
 
 Fija **Pulso** una sola vez desde la galería de widgets o desde cualquiera de los dos complementos. El capibara cambia el dock de modo sin iniciar la captura. El fondo y las esquinas siguen los ajustes del dock.
 
+![Menú nativo de Pulso en Windows con el perfil de ejemplo a 1080p y 30 fps](screenshots/pulso-menu.png)
+
 - **Círculo rojo** abre el menú de grabación en Booki 3.0.1. Comprueba el audio, la resolución y los fps en la cabecera. Selecciona **Grabar pantalla completa (principal)** para empezar de inmediato. **Elegir ventana o juego** abre un selector independiente. Cancelar el selector te devuelve a los mandos.
 - Si falla el inicio, pulsa de nuevo el círculo rojo. **Pantalla sin audio · 1080p/30 · CPU** prueba la pantalla principal sin cambiar tus preferencias. Para incluir sonido en la siguiente sesión, vuelve a elegir la opción habitual. Si el aviso menciona la carpeta, elige una ubicación con permiso de escritura en Ajustes → Pulso.
 - **Claqueta** abre Estudio. Cada complemento se muestra solo si está habilitado.
