@@ -110,6 +110,11 @@ impl Player {
 impl Editor {
     pub fn seek(&mut self, hwnd: HWND, pos: u64, play: bool) {
         self.player.pause(hwnd);
+        self.player.drag_dirty = false;
+        self.player.drag_at = None;
+        unsafe {
+            KillTimer(hwnd, 7);
+        }
         self.schedule(hwnd);
         let len = length(&self.clips);
         if len == 0 {
@@ -184,7 +189,7 @@ impl Editor {
     // At most one in-flight preview and one latest transform. Slow devices
     // naturally limit the refresh rate without building a queue of decodes.
     pub fn drag_preview(&mut self, hwnd: HWND) {
-        if self.transform.is_none() && self.scrub.is_none() {
+        if self.transform.is_none() && self.scrub.is_none() && self.drag.is_none() {
             self.player.drag_dirty = false;
             self.player.drag_at = None;
             unsafe {
@@ -229,7 +234,10 @@ impl Editor {
         let wide =
             !self.player.reduced && !self.software && (self.focus_view || self.width >= 1440);
         let focus = self.focus_view
-            || (self.width >= 1440 && self.transform.is_none() && self.scrub.is_none());
+            || (self.width >= 1440
+                && self.transform.is_none()
+                && self.scrub.is_none()
+                && self.drag.is_none());
         let (exe, format, mut clips) = (self.exe.clone(), self.format, self.clips.clone());
         if playing && let Some(track) = self.solo {
             for clip in &mut clips {

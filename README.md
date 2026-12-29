@@ -105,7 +105,7 @@ Pulso y Estudio comparten la preferencia de codificación H.264. CPU es el valor
 
 ## Controles del montaje
 
-El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades de audio o vídeo. Desliza el separador bajo el visor para cambiar su tamaño. Usa Ctrl y la rueda para ampliar alrededor del cursor de reproducción. El imán acerca los bordes al cursor y a las otras capas. Con **Visor** en Auto, si la preparación se retrasa dos bloques seguidos, el visor baja de 60 a 30 fps y, si es necesario, a 24 fps.
+El panel izquierdo permite elegir una capa. El inspector muestra sus propiedades de audio o vídeo. Desliza el separador bajo el visor para cambiar su tamaño. Usa Ctrl y la rueda para ampliar alrededor del cursor de reproducción. El imán acerca los bordes al cursor y a las otras capas. Con **Visor** en Auto, si la preparación se retrasa dos bloques seguidos, el visor puede disminuir primero su resolución, luego pasar de 60 a 30 fps y, si es necesario, a 24 fps.
 
 **Recientes** conserva hasta diez rutas en el archivo local `recent.json` de Estudio. Puedes olvidar la lista sin eliminar el material. **Espacio** calcula las tomas reconocidas en la carpeta actual y limita la caché a 2 048 formas de onda de 2 KiB. Las miniaturas del editor se quedan en memoria.
 
@@ -138,7 +138,7 @@ Arrastra los separadores o intercambia los paneles laterales en la barra superio
 - Importa vídeo o audio con Ctrl+I. WAV, FLAC, MP3, M4A, AAC, Ogg y Opus entran en una pista nueva a partir del cursor. El montaje admite hasta 48 fragmentos en total. Para exportar a MP4 incluye al menos un vídeo.
 - Superpón filas sin que se desplacen entre sí. Las pistas de vídeo con número mayor se dibujan delante de las de número menor. Las pistas de sonido se suman con independencia de su orden. La letra M silencia todos los fragmentos de audio de la fila y afecta a la exportación. S aísla la escucha en el visor hasta que vuelvas a pulsarlo o cambies la estructura del montaje.
 - Arrastra el borde de una toma para recortar y la onda para ajustar el volumen. Al mover un audio independiente, mantén Alt para evitar el imán. Ctrl+← y Ctrl+→ desplazan la selección un milisegundo si solo contiene audio o un fotograma si tiene imagen.
-- Al acercarte a diez segundos visibles o menos, Estudio calcula picos por milisegundo a partir de ambos canales a 48 kHz. La onda representa el original con su ganancia. El procesado de voz y el limitador pueden modificar el nivel al mezclar.
+- Al acercarte a diez segundos visibles o menos, Estudio calcula ocho picos por milisegundo a partir de ambos canales a 48 kHz. La altura de la onda se comprime visualmente para hacer visibles los sonidos suaves. Esta visualización no cambia la mezcla. El procesado de voz y el limitador pueden modificar el nivel al mezclar.
 
 ### Pantalla y reproducción
 

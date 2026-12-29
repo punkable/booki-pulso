@@ -219,7 +219,7 @@ impl Clip {
         ])
         .arg(&self.path);
         let filters = format!(
-            "fps={fps}/{stride}:round=up,scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2"
+            "setpts=PTS-STARTPTS,fps={fps}/{stride}:round=up,scale=96:54:force_original_aspect_ratio=decrease,pad=96:54:(ow-iw)/2:(oh-ih)/2"
         );
         let out = cmd
             .args([

@@ -140,27 +140,32 @@ impl Editor {
         let detail = self.film.waves.iter().find(|v| {
             Arc::ptr_eq(&v.source, peaks)
                 && v.from <= clip.start + self.origin().saturating_sub(clip.at) + 1
-                && v.from + v.peaks.len() as u64
+                && v.from + v.peaks.len() as u64 / 8
                     > clip.start + self.origin().saturating_sub(clip.at)
         });
         let step = if self.stride() == 1 { 1 } else { 3 };
         let muted = clip.muted || self.solo.is_some() && clip.track != self.solo;
         let centre = y + if film { 47 } else { 40 };
         let n = (end - a).max(1) as u64;
-        let position = |xx: i32| clip.start + (xx - a) as u64 * (clip.end - clip.start) / n;
+        // At frame zoom a millisecond can span several pixels. Keep
+        // intermediate positions in eighths until the final lookup.
+        let position = |xx: i32| clip.start * 8 + (xx - a) as u64 * (clip.end - clip.start) * 8 / n;
         for xx in ((a + 7).max(LEFT)..(end - 6).min(self.width)).step_by(step) {
             let start = position(xx);
             let finish = position(xx + step as i32).max(start + 1);
             let peak = detail
                 .and_then(|v| {
-                    let i = start.checked_sub(v.from)? as usize;
-                    let j = (finish - v.from) as usize;
+                    let i = start.checked_sub(v.from * 8)? as usize;
+                    let j = (finish - v.from * 8) as usize;
                     v.peaks.get(i..j)?.iter().max().copied()
                 })
                 .unwrap_or_else(|| {
                     let len = peaks.len() as u64;
-                    let i = (start * len / clip.duration()).min(len - 1);
-                    let j = (finish * len).div_ceil(clip.duration()).max(i + 1).min(len);
+                    let i = (start * len / (clip.duration() * 8)).min(len - 1);
+                    let j = (finish * len)
+                        .div_ceil(clip.duration() * 8)
+                        .max(i + 1)
+                        .min(len);
                     peaks[i as usize..j as usize]
                         .iter()
                         .max()
@@ -169,9 +174,12 @@ impl Editor {
                 });
             let amp = i32::from(peak) * i32::from(clip.gain);
             let height = if film { 8 } else { 14 };
-            let v = (amp * height / 12800).min(height);
+            // Compress the *drawing* range only, so quieter dialogue is visible.
+            let v = ((amp as f32 / 12800.).sqrt() * height as f32 * 1.45)
+                .round()
+                .min(height as f32) as i32;
             let color = if muted {
-                LINE
+                0x86786a
             } else if amp >= 12700 {
                 0x899aff
             } else {

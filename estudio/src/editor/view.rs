@@ -100,7 +100,12 @@ impl Editor {
         self.progress(c);
         c.text(
             rect(40, h - 55, 170, 40),
-            &clock(self.player.pos),
+            &format!(
+                "{:02}:{:02}.{:03}",
+                self.player.pos / 60000,
+                self.player.pos / 1000 % 60,
+                self.player.pos % 1000
+            ),
             GOLD,
             -18,
         );
@@ -468,6 +473,14 @@ impl Editor {
         let (w, h, top) = (self.width, self.height, self.top());
         let head = self.px(self.player.pos);
         if head >= LEFT && head < w - 15 {
+            if self.stride() == 1 {
+                let frame = self.notes.frame(self.player.pos);
+                let width = (self.px(self.notes.time(frame + 1)) - head)
+                    .max(1)
+                    .min(w - head - 14);
+                c.tint(rect(head, top - 32, width, h - top + 2), GOLD, 3, 0.11);
+                c.block(rect(head, top - 3, width, 2), GOLD, 1);
+            }
             c.block(rect(head - 1, top - 13, 2, h - top - 18), GOLD, 0);
             c.block(rect(head - 6, top - 18, 12, 10), GOLD, 3);
             for j in 0..5 {
@@ -496,7 +509,12 @@ impl Editor {
         self.progress(c);
         c.text(
             rect(243 + d, b - 46, 124, 32),
-            &clock(self.player.pos),
+            &format!(
+                "{:02}:{:02}.{:03}",
+                self.player.pos / 60000,
+                self.player.pos / 1000 % 60,
+                self.player.pos % 1000
+            ),
             GOLD,
             -15,
         );
@@ -1103,11 +1121,16 @@ impl Editor {
             }
             if clip.audio {
                 self.draw_wave(c, clip, (a, end, y), film);
-                c.block(
-                    rect(a + 7, y + 55 - i32::from(clip.gain) * 30 / 200, n - 14, 1),
+                let level = y + 55 - i32::from(clip.gain) * 30 / 200;
+                c.tint(
+                    rect(a + 7, level, n - 14, 1),
                     GOLD,
                     0,
+                    if i == self.selected { 0.85 } else { 0.4 },
                 );
+                if i == self.selected && end - left > 54 {
+                    c.block(rect(left + 11, level - 2, 20, 5), GOLD, 3);
+                }
             }
             if i == self.selected {
                 for xx in [a + 4, end - 6] {

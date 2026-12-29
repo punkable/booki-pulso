@@ -122,6 +122,8 @@ struct Drag {
     y: i32,
     slider: bool,
     px_ms: f64,
+    origin: u64,
+    playhead: u64,
     handle: Handle,
 }
 enum Done {
@@ -716,6 +718,9 @@ impl Editor {
         f64::from((self.width - LEFT - 24).max(1)) * self.zoom as f64 / self.span as f64
     }
     fn origin(&self) -> u64 {
+        if let Some(drag) = &self.drag {
+            return drag.origin;
+        }
         if let Some(origin) = self.scrub {
             return origin;
         }
@@ -779,6 +784,8 @@ impl Editor {
                     x: panel,
                     y,
                     handle: Handle::Volume,
+                    origin: self.origin(),
+                    playhead: self.player.pos,
                     slider: true,
                     px_ms: 1.,
                 });
@@ -887,6 +894,8 @@ impl Editor {
             handle,
             x,
             y,
+            origin: self.origin(),
+            playhead: self.player.pos,
             slider: false,
             px_ms: self.scale(),
         });
@@ -928,7 +937,7 @@ impl Editor {
                     Handle::Left => &edges[..1],
                     _ => &edges[1..],
                 };
-                for mark in [0, self.player.pos].into_iter().chain(
+                for mark in [0, d.playhead].into_iter().chain(
                     self.clips
                         .iter()
                         .enumerate()
@@ -959,6 +968,17 @@ impl Editor {
                 self.status = "Hay otro fragmento aquí. Busca un hueco o una pista libre.";
                 return;
             }
+            if next.video && next != self.clips[d.index] && !matches!(d.handle, Handle::Volume) {
+                self.player.pos = match d.handle {
+                    Handle::Left => next.at,
+                    Handle::Right => self
+                        .notes
+                        .time(self.notes.frame(next.finish()).saturating_sub(1))
+                        .max(next.at),
+                    _ => d.playhead.min(length(&self.clips).saturating_sub(1)),
+                };
+                self.player.drag_dirty = true;
+            }
             self.clips[d.index] = next;
         }
     }
@@ -966,10 +986,14 @@ impl Editor {
         if let Some(d) = self.drag.take() {
             if d.clip != self.clips[d.index] {
                 let next = std::mem::replace(&mut self.clips[d.index], d.clip);
+                let position = std::mem::replace(&mut self.player.pos, d.playhead);
                 self.checkpoint();
+                self.player.pos = position;
                 self.clips[d.index] = next;
                 self.fit();
                 self.seek(hwnd, self.player.pos, false);
+            } else if matches!(d.handle, Handle::Left | Handle::Right) && d.clip.video {
+                self.seek(hwnd, d.playhead, false);
             } else if matches!(d.handle, Handle::Move) && d.x >= LEFT {
                 let at = self.origin() + ((d.x - LEFT) as f64 / self.scale()) as u64;
                 self.seek(hwnd, self.notes.time(self.notes.frame(at)), false);
@@ -1426,7 +1450,20 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 ReleaseCapture();
             }
         }
-        WM_MOUSEMOVE if ui.drag.is_some() => ui.moved(x, y),
+        WM_MOUSEMOVE if ui.drag.is_some() => {
+            ui.moved(x, y);
+            if ui.player.drag_dirty {
+                ui.drag_preview(hwnd);
+            }
+        }
+        WM_KEYDOWN if ui.drag.is_some() && w == 27 => {
+            let drag = ui.drag.take().unwrap();
+            ui.clips[drag.index] = drag.clip;
+            unsafe {
+                ReleaseCapture();
+            }
+            ui.seek(hwnd, drag.playhead, false);
+        }
         WM_LBUTTONUP | WM_CAPTURECHANGED => ui.up(hwnd),
         WM_MOUSEWHEEL if w & 8 != 0 => ui.action(hwnd, if (w >> 16) as i16 > 0 { 12 } else { 11 }),
         WM_MOUSEWHEEL if ui.drag.is_none() => {
@@ -1518,6 +1555,7 @@ fn dispatch(ui: &mut Editor, hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> bool
                 renderer.fresh.set(false);
             }
             if ui.transform.is_none()
+                && ui.drag.is_none()
                 && ui.scrub.is_none()
                 && before
                     == (

@@ -38,9 +38,21 @@ fn timeline_precision() {
         sixty: true,
         ..Default::default()
     };
+    // Seeking 49 frames at 60 fps starts a fraction of a millisecond
+    // before the first PTS. The strip must not repeat its first thumbnail.
+    let strip = tracks[1].strip_at(&exe, notes.time(49), 1, 17, 60).unwrap();
+    for f in [49, 50, 60, 61, 65] {
+        let one = tracks[1].strip_at(&exe, notes.time(f), 1, 1, 60).unwrap();
+        let n = 96 * 54 * 4;
+        let offset = (f as usize - 49) * n;
+        assert!(strip[offset..offset + n] == one, "thumbnail differs at {f}");
+    }
     let peaks = tracks[2].detail(&exe, 0, 900).unwrap();
-    assert_eq!(peaks.len(), 900);
-    assert!(peaks[10] > 10 && peaks[160] < 2);
+    assert_eq!(peaks.len(), 7200);
+    assert!(
+        peaks[80..88].iter().max().copied().unwrap() > 10
+            && peaks[1280..1288].iter().all(|&v| v < 2)
+    );
     let preview = |tracks: &[Clip], mode| {
         project_preview(&exe, format, tracks, 1000, mode, Grade::default()).unwrap()
     };

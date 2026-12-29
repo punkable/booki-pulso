@@ -128,7 +128,7 @@ fn audio_file(path: &Path) -> bool {
     })
 }
 impl Clip {
-    /// Per-millisecond peak of either channel, only for a visible interval.
+    /// Eight peaks per millisecond across both channels, only for a visible interval.
     /// Stereo prevents anti-phase sources from disappearing in the envelope.
     pub fn detail(&self, exe: &Path, from: u64, ms: u64) -> io::Result<Vec<u8>> {
         if !self.audio || !(1..=12000).contains(&ms) || from >= self.duration {
@@ -165,7 +165,7 @@ impl Clip {
         }
         Ok(out
             .stdout
-            .chunks(96)
+            .chunks(12)
             .map(|samples| samples.iter().map(|v| v.abs_diff(128)).max().unwrap_or(0))
             .collect())
     }
