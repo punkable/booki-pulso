@@ -1,7 +1,7 @@
 //! Native private preview. The UI retains only the latest processed video frame
 //! and two scalar peak levels. No unprocessed sensor buffer reaches the window.
 #![allow(unsafe_op_in_unsafe_fn)]
-use super::{Issue, Result, camera, direct, input, inventory, models};
+use super::{Issue, Result, camera, direct, input, inventory};
 use image::RgbImage;
 use std::{
     ptr::{null, null_mut},
@@ -829,6 +829,7 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
     }
 }
 
+#[cfg(test)]
 unsafe fn screenshot(hwnd: HWND) -> Result<()> {
     let dc = GetDC(hwnd);
     let mem = CreateCompatibleDC(dc);
@@ -927,7 +928,10 @@ pub fn open(fixture: bool) -> Result<()> {
         if hwnd.is_null() {
             return Err(Issue::Device);
         }
-        let mut panel = Panel::new(hwnd, fixture);
+        let panel = Panel::new(hwnd, fixture);
+        #[cfg(test)]
+        let mut panel = panel;
+        #[cfg(test)]
         if fixture {
             use sha2::{Digest, Sha256};
 
@@ -942,9 +946,9 @@ pub fn open(fixture: bool) -> Result<()> {
                 .to_rgb8();
             for planar in [false, true] {
                 let file = if planar {
-                    models::MODNET
+                    super::models::MODNET
                 } else {
-                    models::SELFIE
+                    super::models::SELFIE
                 };
                 println!(
                     "Verifying model {}",
@@ -965,6 +969,7 @@ pub fn open(fixture: bool) -> Result<()> {
         }
         UI.with(|u| *u.borrow_mut() = Some(panel));
         if fixture {
+            #[cfg(test)]
             screenshot(hwnd)?;
             DestroyWindow(hwnd);
         } else {
@@ -981,4 +986,10 @@ pub fn open(fixture: bool) -> Result<()> {
         UI.with(|u| u.borrow_mut().take());
         Ok(())
     }
+}
+
+#[test]
+#[ignore = "Windows runner only, verified public portrait, no hardware"]
+fn hosted_panel() {
+    open(true).expect("WinML and native preview");
 }

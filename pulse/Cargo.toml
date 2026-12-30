@@ -21,9 +21,12 @@ nnnoiseless = { version = "=0.5.2", default-features = false, optional = true }
 deep-filter-rt = { version = "=0.2.1", optional = true }
 ndarray = { version = "0.17", optional = true }
 fast_image_resize = { version = "6.2", features = ["image"], optional = true }
-image = { version = "0.25", default-features = false, features = ["jpeg","png"], optional = true }
+image = { version = "0.25", default-features = false, optional = true }
 
 [target.'cfg(windows)'.dependencies.windows]
 version = "0.62.2"
 optional = true
 features = ["AI_MachineLearning","Media_Capture_Frames","Media_MediaProperties","Media_Devices","Graphics_Imaging","Devices_Enumeration","Foundation_Collections","Storage_Streams","Win32_System_WinRT","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common"]
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["jpeg","png"] }

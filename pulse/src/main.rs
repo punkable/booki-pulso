@@ -9,8 +9,6 @@ fn app() -> Result<()> {
         [] => win::panel::open(false)?,
         #[cfg(all(windows, feature = "live"))]
         [arg] if arg == "--preview" => win::panel::open(false)?,
-        #[cfg(all(windows, feature = "live"))]
-        [arg] if arg == "--test-live" => win::panel::open(true)?,
         [arg] if arg == "--booki-protocol" => {
             println!("booki-pulse 2 {}", env!("CARGO_PKG_VERSION"))
         }

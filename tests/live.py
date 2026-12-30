@@ -17,6 +17,8 @@ for profile in ("light", "balanced", "strong"):
     assert check("--probe-local", profile).strip().endswith(b"OK")
 urllib.request.urlretrieve(
     "https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.0/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg",
-    "hopper.jpg")
-check("--test-live")
+    "pulse/hopper.jpg")
+subprocess.run(["cargo","test","--locked","--release","--features","quality",
+                "--bin","booki-pulse","hosted_panel","--","--ignored","--nocapture"],check=True)
+Path("pulse/pulse-live.png").rename("pulse-live.png")
 assert Path("pulse-live.png").stat().st_size > 30000
