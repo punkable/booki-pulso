@@ -27,6 +27,7 @@ jobs:
       - run: python tests/publication.py
       - run: cargo build --locked --release --features quality
       - run: cargo test --locked --release --features quality --lib
+      - run: cargo test --locked --release --features quality --bin booki-pulse
       - run: python tests/publication.py target/release/booki-pulse.exe
       - run: python tests/live.py
       - uses: actions/upload-artifact@v7

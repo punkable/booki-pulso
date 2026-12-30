@@ -33,6 +33,7 @@ const VIDEO: i32 = 110;
 const AUDIO: i32 = 111;
 const REFRESH: i32 = 112;
 const CABLE: i32 = 113;
+const SHARE: i32 = 114;
 const CAM_CONTROLS: [i32; 4] = [CAM, EFFECT, QUALITY, GPU];
 const MIC_CONTROLS: [i32; 3] = [MIC, ENGINE, DEST];
 const BG: u32 = 0x18191c;
@@ -47,18 +48,22 @@ struct Sources {
     mics: Devices,
     outputs: Devices,
     cable: bool,
+    extra: bool,
+    route: Option<booki_pulse::cable::Route>,
 }
 impl Sources {
     fn read() -> Self {
-        let cable = wasapi::DeviceEnumerator::new()
+        let inventory = wasapi::DeviceEnumerator::new()
             .ok()
-            .and_then(|d| inventory::read(&d).ok())
-            .is_some_and(|i| i.route() == booki_pulse::cable::Route::Ready);
+            .and_then(|d| inventory::read(&d).ok());
+        let route = inventory.map(|i| i.route());
         Self {
             cameras: camera::cameras().unwrap_or_default(),
             mics: input::devices(Direction::Capture).unwrap_or_default(),
             outputs: input::devices(Direction::Render).unwrap_or_default(),
-            cable,
+            cable: route == Some(booki_pulse::cable::Route::Ready),
+            extra: inventory.is_some_and(|i| i.extra == 1),
+            route,
         }
     }
 }
@@ -127,6 +132,8 @@ struct Panel {
     meters: Arc<[AtomicU32; 2]>,
     levels: [u32; 2],
     cam: Option<Job>,
+    obs: Option<super::obs::Output>,
+    has_obs: bool,
     mic: Option<Job>,
     cam_note: String,
     mic_note: String,
@@ -236,11 +243,15 @@ impl Panel {
                 mics: vec![],
                 outputs: vec![],
                 cable: false,
+                extra: false,
+                route: None,
             },
             frame: Arc::new(Mutex::new(Picture::new())),
             meters: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             levels: [0, 0],
             cam: None,
+            obs: None,
+            has_obs: !fixture && super::obs::installed(),
             mic: None,
             fixture,
             cam_note: "Cámara apagada".into(),
@@ -258,6 +269,7 @@ impl Panel {
             (ENGINE, 594, 211, 312, 220, "Filtro"),
             (DEST, 594, 277, 312, 240, "Salida"),
             (VIDEO, 38, 528, 199, 40, "Encender cámara"),
+            (SHARE, 252, 528, 290, 40, "Compartir · OBS Virtual Camera"),
             (AUDIO, 594, 458, 312, 40, "Probar micrófono"),
             (REFRESH, 739, 17, 183, 33, "Actualizar dispositivos"),
             (CABLE, 594, 532, 312, 36, "Dispositivos de sonido"),
@@ -273,7 +285,7 @@ impl Panel {
                     | if button {
                         BS_OWNERDRAW as u32
                     } else {
-                        CBS_DROPDOWNLIST as u32 | WS_VSCROLL
+                        (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32 | WS_VSCROLL
                     },
                 x,
                 y,
@@ -287,6 +299,7 @@ impl Panel {
             SendMessageW(item, WM_SETFONT, p.regular as usize, 1);
             if !button {
                 SendMessageW(item, CB_SETITEMHEIGHT, usize::MAX, 25);
+                SendMessageW(item, CB_SETITEMHEIGHT, 0, 26);
             }
         }
         options(
@@ -314,6 +327,7 @@ impl Panel {
             0
         };
         options(hwnd, ENGINE, &filters, profile);
+        ShowWindow(control(hwnd, SHARE), SW_HIDE);
         p.refresh();
         p
     }
@@ -328,6 +342,8 @@ impl Panel {
                 mics: vec![("Señal de prueba".into(), String::new())],
                 outputs: vec![],
                 cable: false,
+                extra: false,
+                route: None,
             }
         } else {
             Sources::read()
@@ -377,17 +393,49 @@ impl Panel {
             hwnd,
             CABLE,
             if d.cable {
-                "Ver micrófono virtual"
+                "Organizar VB-CABLE"
             } else {
-                "Dispositivos de sonido"
+                "Configurar audio"
             },
         );
         enable(hwnd, &[VIDEO], !d.cameras.is_empty() && !self.fixture);
         enable(hwnd, &[AUDIO], !d.mics.is_empty() && !self.fixture);
     }
+    unsafe fn end_share(&mut self) {
+        self.obs = None;
+        caption(self.hwnd, SHARE, "Compartir · OBS Virtual Camera");
+    }
+    unsafe fn toggle_share(&mut self) {
+        if self.obs.is_some() {
+            self.end_share();
+            return;
+        }
+        if !self.has_obs
+            || self.cam.is_none()
+            || !confirm(
+                self.hwnd,
+                "Se compartirá la imagen con el efecto activo en OBS Virtual Camera. Otras aplicaciones de esta sesión podrán verla. El recorte puede mostrar partes del fondo. ¿Compartir vídeo?",
+            )
+        {
+            return;
+        }
+        let slot = self.frame.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.pixels.is_empty() || slot.updated.elapsed() > Duration::from_millis(800) {
+            return;
+        }
+        self.obs = super::obs::Output::start(slot.w, slot.h);
+        drop(slot);
+        if self.obs.is_some() {
+            caption(self.hwnd, SHARE, "Dejar de compartir vídeo");
+        } else {
+            MessageBoxW(self.hwnd,wide("No se pudo iniciar la salida. Comprueba que OBS Virtual Camera esté instalada y no se esté emitiendo desde otra aplicación.").as_ptr(),wide("Pulse").as_ptr(),MB_ICONINFORMATION);
+        }
+    }
     unsafe fn toggle_camera(&mut self) {
         if let Some(job) = &self.cam {
             job.cancel();
+            self.end_share();
+            ShowWindow(control(self.hwnd, SHARE), SW_HIDE);
             self.cam_note = "Deteniendo…".into();
             self.frame = Arc::new(Mutex::new(Picture::new()));
             return;
@@ -522,13 +570,15 @@ impl Panel {
             if cam {
                 self.frame = Arc::new(Mutex::new(Picture::new()));
                 self.cam_note = msg;
+                self.end_share();
+                ShowWindow(control(self.hwnd, SHARE), SW_HIDE);
                 enable(self.hwnd, &CAM_CONTROLS, true);
                 caption(self.hwnd, VIDEO, "Encender cámara");
             } else {
                 self.mic_note = msg;
                 self.levels = [0; 2];
                 enable(self.hwnd, &MIC_CONTROLS, true);
-                caption(self.hwnd, AUDIO, "Probar micrófono");
+                self.command(DEST);
             }
             enable(
                 self.hwnd,
@@ -547,6 +597,23 @@ impl Panel {
             InvalidateRect(self.hwnd, &rect(585, 316, 330, 135), 0);
         }
         if self.cam.is_some() {
+            if self.has_obs {
+                let frame = self.frame.lock().unwrap_or_else(|e| e.into_inner());
+                let valid = !frame.pixels.is_empty()
+                    && frame.updated.elapsed() <= Duration::from_millis(800);
+                let lost = self
+                    .obs
+                    .as_mut()
+                    .is_some_and(|v| !valid || !v.send(&frame.pixels, frame.updated));
+                drop(frame);
+                if lost {
+                    self.end_share();
+                }
+                let item = control(self.hwnd, SHARE);
+                if (IsWindowVisible(item) != 0) != valid {
+                    ShowWindow(item, if valid { SW_SHOWNA } else { SW_HIDE });
+                }
+            }
             InvalidateRect(self.hwnd, &rect(34, 151, 512, 277), 0);
         }
     }
@@ -642,7 +709,11 @@ impl Panel {
             252,
             536,
             294,
-            "Solo vista previa · No se graba vídeo",
+            if self.has_obs {
+                "Solo vista previa"
+            } else {
+                "Vista privada · Sin cámara virtual OBS"
+            },
             SUB,
         );
         t(self.bold, 594, 80, 284, "Micrófono", INK);
@@ -715,14 +786,10 @@ impl Panel {
         }
         match id {
             VIDEO => self.toggle_camera(),
+            SHARE => self.toggle_share(),
             AUDIO => self.toggle_audio(),
             REFRESH => self.refresh(),
-            CABLE => {
-                let mode = if self.devices.cable { "mic" } else { "list" };
-                thread::spawn(move || {
-                    let _ = inventory::settings(mode);
-                });
-            }
+
             DEST => {
                 let i = index(self.hwnd, DEST);
                 caption(
@@ -752,8 +819,73 @@ impl Drop for Panel {
     }
 }
 thread_local! {static UI:std::cell::RefCell<Option<Panel>>=const{std::cell::RefCell::new(None)};}
+unsafe fn sound_menu(hwnd: HWND, route: Option<booki_pulse::cable::Route>, extra: bool) {
+    use booki_pulse::cable::Route;
+    let m = CreatePopupMenu();
+    if m.is_null() {
+        return;
+    }
+    let add = |id, label: &str| {
+        AppendMenuW(
+            m,
+            if id == 0 { MF_DISABLED } else { MF_STRING },
+            id,
+            wide(label).as_ptr(),
+        );
+    };
+    match route {
+        Some(Route::Ready) => {
+            add(1, "Micrófono para apps · CABLE Output → Pulse");
+            add(2, "Envío a Pulse · CABLE Input → Pulse Link");
+            if extra {
+                add(3, "Opcional · CABLE In 16 Ch → No permitir");
+            }
+        }
+        Some(Route::Default) => add(0, "Elige dispositivos físicos como predeterminados"),
+        Some(Route::Absent) => add(0, "Para compartir la voz, activa VB-CABLE en Booki"),
+        _ => add(0, "Revisa el audio antes de instalar otro cable"),
+    }
+    add(4, "Todos los dispositivos de sonido");
+    let mut r = RECT::default();
+    GetWindowRect(control(hwnd, CABLE), &mut r);
+    let choice = TrackPopupMenu(
+        m,
+        TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN,
+        r.left,
+        r.top,
+        0,
+        hwnd,
+        null(),
+    );
+    DestroyMenu(m);
+    let mode = match choice {
+        1 => "mic",
+        2 => "send",
+        3 => "extra",
+        4 => "list",
+        _ => return,
+    };
+    thread::spawn(move || {
+        if inventory::settings(mode).is_err() && mode != "list" {
+            let _ = inventory::settings("list");
+        }
+    });
+}
 unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
+        WM_COMMAND if w == CABLE as usize => {
+            let state = UI.with(|u| {
+                u.try_borrow().ok().and_then(|ui| {
+                    ui.as_ref()
+                        .filter(|p| !p.fixture)
+                        .map(|p| (p.devices.route, p.devices.extra))
+                })
+            });
+            if let Some((route, extra)) = state {
+                sound_menu(hwnd, route, extra);
+            }
+            0
+        }
         WM_COMMAND => {
             if w >> 16 == 0 || ((w & 65535) as i32 == DEST && w >> 16 == CBN_SELCHANGE as usize) {
                 UI.with(|u| {
@@ -799,6 +931,34 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         }
         WM_DRAWITEM if l != 0 => {
             let s = &*(l as *const DRAWITEMSTRUCT);
+            if s.CtlType == ODT_COMBOBOX {
+                let mut area = s.rcItem;
+                let focused = s.itemState & ODS_SELECTED != 0;
+                block(s.hDC, area, if focused { 0x47403b } else { 0x303136 });
+                area.left += 7;
+                area.right -= 4;
+                let choice = if s.itemID == u32::MAX {
+                    String::from("Elige un dispositivo…")
+                } else {
+                    let i = s.itemID as usize;
+                    let len = SendMessageW(s.hwndItem, CB_GETLBTEXTLEN, i, 0);
+                    if !(0..=1024).contains(&len) {
+                        return 1;
+                    }
+                    let mut buf = vec![0u16; len as usize + 1];
+                    SendMessageW(s.hwndItem, CB_GETLBTEXT, i, buf.as_mut_ptr() as isize);
+                    String::from_utf16_lossy(&buf[..len as usize])
+                };
+                text(
+                    s.hDC,
+                    SendMessageW(s.hwndItem, WM_GETFONT, 0, 0) as HFONT,
+                    &choice,
+                    area,
+                    if focused { GOLD } else { INK },
+                    DT_LEFT,
+                );
+                return 1;
+            }
             let mut buf = [0u16; 100];
             let count = GetWindowTextW(s.hwndItem, buf.as_mut_ptr(), 100) as usize;
             let name = String::from_utf16_lossy(&buf[..count]);
@@ -956,7 +1116,7 @@ pub fn open(fixture: bool) -> Result<()> {
                 );
                 let mut engine = camera::Engine::new(file.load()?, planar, true, rgb.dimensions())?;
                 for blur in [None, Some(2)] {
-                    let result = engine.apply(&rgb, blur)?;
+                    let (result, _) = engine.apply(&rgb, blur)?;
                     if result == &rgb {
                         return Err(Issue::Processing);
                     }
@@ -970,7 +1130,14 @@ pub fn open(fixture: bool) -> Result<()> {
         UI.with(|u| *u.borrow_mut() = Some(panel));
         if fixture {
             #[cfg(test)]
-            screenshot(hwnd)?;
+            {
+                ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+                UpdateWindow(hwnd);
+                for id in [CAM, EFFECT, QUALITY, GPU, MIC, ENGINE, DEST] {
+                    assert_eq!(index(hwnd, id), 0);
+                }
+                screenshot(hwnd)?;
+            }
             DestroyWindow(hwnd);
         } else {
             ShowWindow(hwnd, SW_SHOW);

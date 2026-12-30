@@ -34,7 +34,10 @@ pub fn cameras() -> Win<Vec<(String, String)>> {
     for i in 0..set.Size()?.min(64) {
         let info = set.GetAt(i)?;
         let name = booki_pulse::inputs::label(&info.Name()?.to_string());
-        if !name.is_empty() {
+        if !name.is_empty()
+            && !name.eq_ignore_ascii_case("OBS Virtual Camera")
+            && !name.to_ascii_lowercase().contains("nvidia broadcast")
+        {
             list.push((name, info.Id()?.to_string()));
         }
     }
@@ -142,10 +145,11 @@ impl Engine {
             pipeline: Pipeline::new(size)?,
         })
     }
-    pub fn apply(&mut self, frame: &RgbImage, blur: Option<u8>) -> Result<&RgbImage> {
+    pub fn apply(&mut self, frame: &RgbImage, blur: Option<u8>) -> Result<(&RgbImage, bool)> {
         let session = &mut self.session;
         let bytes = &self.bytes;
-        self.pipeline
+        let output = self
+            .pipeline
             .process(frame, blur, session.planar, &mut |input, mask| {
                 if session.eval(input, mask).is_err() {
                     if !session.gpu {
@@ -157,7 +161,8 @@ impl Engine {
                     session.eval(input, mask).map_err(|_| Issue::Processing)?;
                 }
                 Ok(())
-            })
+            })?;
+        Ok((output, session.gpu))
     }
 }
 struct Reader(MediaCapture, MediaFrameReader);
@@ -246,6 +251,7 @@ pub fn run(
     let mut engine = None;
     let mut frame = RgbImage::default();
     let mut pixels = Vec::new();
+    let mut buffer = None;
     while running() {
         let start = Instant::now();
         let Ok(sample) = reader.1.TryAcquireLatestFrame() else {
@@ -267,14 +273,15 @@ pub fn run(
             engine = Some(Engine::new(data, options.planar, options.gpu, (w, h))?);
             frame = RgbImage::new(w, h);
             pixels.resize((w * h * 4) as usize, 0u8);
+            buffer = Some(Buffer::Create(pixels.len() as u32).map_err(|_| Issue::Format)?);
         }
         if frame.dimensions() != (w, h) {
             return Err(Issue::Format);
         }
-        let buffer = Buffer::Create(pixels.len() as u32).map_err(|_| Issue::Format)?;
+        let buffer = buffer.as_ref().ok_or(Issue::Format)?;
         image
-            .CopyToBuffer(&buffer)
-            .and_then(|_| DataReader::FromBuffer(&buffer)?.ReadBytes(&mut pixels))
+            .CopyToBuffer(buffer)
+            .and_then(|_| DataReader::FromBuffer(buffer)?.ReadBytes(&mut pixels))
             .map_err(|_| Issue::Format)?;
         let _ = image.Close();
         let _ = sample.Close();
@@ -282,9 +289,9 @@ pub fn run(
             p.0 = [c[2], c[1], c[0]];
         }
         let processor = engine.as_mut().ok_or(Issue::Model)?;
-        let result = processor.apply(&frame, options.blur)?.clone();
+        let (result, gpu) = processor.apply(&frame, options.blur)?;
         if running() {
-            publish(&result, processor.session.gpu);
+            publish(result, gpu);
         }
         last = Instant::now();
         thread::sleep(Duration::from_millis(33).saturating_sub(start.elapsed()));

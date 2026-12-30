@@ -246,3 +246,6 @@ pub fn local_test() -> Result<()> {
 
 #[cfg(feature = "live")]
 pub mod panel;
+
+#[cfg(feature = "live")]
+mod obs;
