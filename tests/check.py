@@ -32,3 +32,4 @@ assert invoke("--cable-settings", "extra") == (1, ["ERROR DEVICE"])
 
 assert invoke("--test-input") == (1, ["ERROR USAGE"])
 assert invoke("--local-inputs", "bad")[0] == 1
+assert invoke("--dock-voice") == (1, ["ERROR USAGE"])

@@ -8,7 +8,9 @@ fn app() -> Result<()> {
             println!("booki-pulse 2 {}", env!("CARGO_PKG_VERSION"))
         }
         #[cfg(all(windows, feature = "vb-cable"))]
-        [arg] if arg == "--live-mic" => win::live_mic()?,
+        [arg] if arg == "--live-mic" => win::live_mic(false)?,
+        #[cfg(all(windows, feature = "vb-cable"))]
+        [arg] if arg == "--dock-voice" => win::live_mic(true)?,
         #[cfg(all(windows, feature = "vb-cable"))]
         [arg] if arg == "--test-input" => win::input::meter()?,
         #[cfg(windows)]

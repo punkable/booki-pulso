@@ -151,13 +151,13 @@ impl From<Issue> for AudioFailure {
 }
 
 #[cfg(feature = "vb-cable")]
-pub(super) fn live(dir: &Path) -> Result<()> {
+pub(super) fn live(dir: &Path, dock: bool) -> Result<()> {
     windows_core::init_mta().map_err(|_| Issue::Device)?;
-    route(dir).map_err(|e| e.0)
+    route(dir, dock).map_err(|e| e.0)
 }
 
 #[cfg(feature = "vb-cable")]
-fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
+fn route(dir: &Path, dock: bool) -> std::result::Result<(), AudioFailure> {
     use std::{io, sync::mpsc, thread};
     use wasapi::{SampleType, StreamMode, WaveFormat};
     let devices = DeviceEnumerator::new()?;
@@ -177,20 +177,33 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
         }
     }
     let cable = destination.ok_or(Issue::Device)?;
-    // Display the selected input only to the attached local console.
-    let label: String = mic
-        .get_friendlyname()?
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(90)
-        .collect();
-    println!("Pulse · Entrada: {label} → NVIDIA → CABLE Input");
-    println!("Las aplicaciones que escuchen CABLE Output recibirán tu voz. No se guarda audio.");
-    println!("Para activar escribe PULSE y pulsa Intro. Para cancelar pulsa solo Intro.");
-    let mut line = String::new();
-    io::stdin().read_line(&mut line).map_err(|_| Issue::Usage)?;
-    if line.trim() != "PULSE" {
-        return Ok(());
+    if dock {
+        use std::io::Read;
+        let mut consent = [0u8; 8];
+        io::stdin()
+            .read_exact(&mut consent)
+            .map_err(|_| Issue::Usage)?;
+        if &consent != b"START 1\n" {
+            return Err(Issue::Usage.into());
+        }
+    } else {
+        // Display the selected input only to the attached local console.
+        let label: String = mic
+            .get_friendlyname()?
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(90)
+            .collect();
+        println!("Pulse · Entrada: {label} → NVIDIA → CABLE Input");
+        println!(
+            "Las aplicaciones que escuchen CABLE Output recibirán tu voz. No se guarda audio."
+        );
+        println!("Para activar escribe PULSE y pulsa Intro. Para cancelar pulsa solo Intro.");
+        let mut line = String::new();
+        io::stdin().read_line(&mut line).map_err(|_| Issue::Usage)?;
+        if line.trim() != "PULSE" {
+            return Ok(());
+        }
     }
     let mut voice = Voice::new(dir)?;
     let mut blocks = booki_pulse::Blocks::new(voice.size)?;
@@ -233,10 +246,22 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
         let _ = io::stdin().read_line(&mut String::new());
         let _ = stop.send(());
     });
-    println!("Micrófono en directo · Intro para detener");
-    usage("LOADED");
+    if !dock {
+        println!("Micrófono en directo · Intro para detener");
+        usage("LOADED");
+    }
+    if !matches!(signal.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+        return Ok(());
+    }
     render.start_stream()?;
     capture.start_stream()?;
+    if dock {
+        use std::io::Write;
+        let mut pipe = io::stdout().lock();
+        pipe.write_all(b"ACTIVE\n")
+            .and_then(|_| pipe.flush())
+            .map_err(|_| Issue::Device)?;
+    }
     let mut first = true;
     let running = || matches!(signal.try_recv(), Err(mpsc::TryRecvError::Empty));
     let result = (|| -> std::result::Result<(), AudioFailure> {
@@ -282,6 +307,8 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
     })();
     let _ = capture.stop_stream();
     let _ = render.stop_stream();
-    usage("STOPPED");
+    if !dock {
+        usage("STOPPED");
+    }
     result
 }

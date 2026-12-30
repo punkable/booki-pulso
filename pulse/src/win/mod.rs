@@ -220,12 +220,12 @@ pub fn probe(fx: Effect) -> Result<()> {
 }
 
 #[cfg(feature = "vb-cable")]
-pub fn live_mic() -> Result<()> {
+pub fn live_mic(dock: bool) -> Result<()> {
     use std::io::{IsTerminal, stdin, stdout};
-    if !stdin().is_terminal() || !stdout().is_terminal() {
+    if stdin().is_terminal() == dock || stdout().is_terminal() == dock {
         return Err(Issue::Usage);
     }
     let dir = root(Effect::Mic)?;
     restrict(&dir)?;
-    audio::live(&dir)
+    audio::live(&dir, dock)
 }
