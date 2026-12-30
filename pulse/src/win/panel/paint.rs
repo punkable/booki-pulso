@@ -21,7 +21,7 @@ struct Brush {
     ink: ID2D1SolidColorBrush,
     write: IDWriteFactory,
     fonts: RefCell<Fonts>,
-    bitmap: RefCell<Option<ID2D1Bitmap>>,
+    bitmap: RefCell<Option<(ID2D1Bitmap, Option<Instant>)>>,
 }
 fn rgba(c: u32) -> D2D1_COLOR_F {
     D2D1_COLOR_F {
@@ -46,6 +46,13 @@ fn pixel() -> D2D1_PIXEL_FORMAT {
     }
 }
 thread_local! {static DRAW:RefCell<[Option<Brush>;2]>=const{RefCell::new([None,None])};}
+pub(super) fn release_preview() {
+    DRAW.with(|d| {
+        if let Some(b) = &d.borrow()[0] {
+            b.bitmap.borrow_mut().take();
+        }
+    });
+}
 unsafe fn render(hdc: HDC, r: RECT, child: bool, f: impl FnOnce(&Brush)) -> Win<()> {
     DRAW.with(|d| {
         let mut state = d.borrow_mut();
@@ -259,20 +266,30 @@ impl Brush {
             width: pic.w as u32,
             height: pic.h as u32,
         };
-        if stored.as_ref().is_none_or(|b| b.GetPixelSize() != size) {
-            *stored = Some(self.dc.CreateBitmap(
-                size,
+        if stored
+            .as_ref()
+            .is_none_or(|(b, _)| b.GetPixelSize() != size)
+        {
+            *stored = Some((
+                self.dc.CreateBitmap(
+                    size,
+                    None,
+                    0,
+                    &D2D1_BITMAP_PROPERTIES {
+                        pixelFormat: pixel(),
+                        dpiX: 96.,
+                        dpiY: 96.,
+                    },
+                )?,
                 None,
-                0,
-                &D2D1_BITMAP_PROPERTIES {
-                    pixelFormat: pixel(),
-                    dpiX: 96.,
-                    dpiY: 96.,
-                },
-            )?);
+            ));
         }
-        let bitmap = stored.as_ref().unwrap();
-        bitmap.CopyFromMemory(None, pic.pixels.as_ptr().cast(), size.width * 4)?;
+        let (bitmap, last) = stored.as_mut().unwrap();
+        if *last != Some(pic.updated) {
+            bitmap.CopyFromMemory(None, pic.pixels.as_ptr().cast(), size.width * 4)?;
+            *last = Some(pic.updated);
+        }
+        let bitmap = &*bitmap;
         let k = (536. / pic.w as f32).min(302. / pic.h as f32);
         let (w, h) = (pic.w as f32 * k, pic.h as f32 * k);
         self.dc.DrawBitmap(
@@ -419,7 +436,11 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         } else if p.share.is_some() {
             "Vídeo activo"
         } else if sharing {
-            "Voz en directo"
+            if p.audio_ready.load(Ordering::Acquire) {
+                "Voz en directo"
+            } else {
+                "Conectando…"
+            }
         } else if p.mic.is_some() && index(p.hwnd, DEST) > 0 {
             "Escucha local"
         } else {
@@ -444,9 +465,9 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             b.icon(id, x + 36., 121., tint);
             txt(label, x + 64., 107., 145., -18, INK);
         }
-        let pic = p.frame.lock().unwrap_or_else(|e| e.into_inner());
+        let pic = p.frame.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let fresh = !pic.pixels.is_empty()
-            && (p.fixture || pic.updated.elapsed() < Duration::from_millis(800));
+            && (p.fixture || pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE));
         b.box4([44., 154., 536., 302.], 13., 0x161616);
         if fresh && b.video(&pic).is_ok() {
             let status = if p.fixture {
@@ -499,7 +520,10 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             txt("Puedes cambiarlo en directo", 392., 463., 188., 12, SUB);
         }
         let is_on = p.mic.is_some();
-        let note = if p.fixture && is_on {
+        let opening = is_on && !p.fixture && !p.audio_ready.load(Ordering::Acquire);
+        let note = if opening {
+            "Iniciando…"
+        } else if p.fixture && is_on {
             "Ejemplo"
         } else if is_on {
             "Activo"
@@ -543,7 +567,9 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         let destination = index(p.hwnd, DEST);
         let selected = format!("Elige «{}» en tu llamada.", p.receiver);
         let setup = destination > p.devices.outputs.len() && !p.devices.cable;
-        let hint = if setup {
+        let hint = if opening {
+            "Abriendo el dispositivo y el filtro…"
+        } else if setup {
             use booki_pulse::cable::Route;
             match p.devices.route {
                 Some(Route::Absent) => "Para llamadas necesitas VB-CABLE estándar.",
@@ -562,7 +588,11 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         txt(hint, 636., 492., 320., 13, if is_on { MINT } else { SUB });
         if is_on {
             txt(
-                if destination > p.devices.outputs.len() {
+                if opening {
+                    "Espera a que se active el micrófono."
+                } else if destination == 0 && !p.fixture {
+                    p.check_level.guidance(Instant::now())
+                } else if destination > p.devices.outputs.len() {
                     &selected
                 } else {
                     "Detén el micrófono para cambiar la salida."

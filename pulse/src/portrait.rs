@@ -11,8 +11,23 @@ pub struct Pipeline {
     input: Vec<f32>,
     probs: Vec<f32>,
     small: GrayImage,
+    previous_model: Option<bool>,
+    background: RgbImage,
+    weighted: image::Rgba32FImage,
     mask: GrayImage,
     output: RgbImage,
+}
+
+// Dampen small increases in foreground confidence along uncertain edges.
+// A receding silhouette, a confident pixel or a large motion always wins;
+// the result never admits more foreground than the current inference.
+fn edge(previous: u8, current: u8) -> u8 {
+    let delta = current.saturating_sub(previous);
+    if (2..=40).contains(&delta) && (16..=239).contains(&current) {
+        current - delta / 2
+    } else {
+        current
+    }
 }
 
 impl Pipeline {
@@ -26,6 +41,9 @@ impl Pipeline {
             input: vec![0.; COUNT * 3],
             probs: vec![0.; COUNT],
             small: GrayImage::new(SIDE, SIDE),
+            previous_model: None,
+            background: RgbImage::new(64, 64),
+            weighted: image::Rgba32FImage::new(64, 64),
             mask: GrayImage::new(w, h),
             output: RgbImage::new(w, h),
         })
@@ -39,6 +57,7 @@ impl Pipeline {
         infer: &mut impl FnMut(&[f32], &mut [f32]) -> Result<()>,
     ) -> Result<&RgbImage> {
         // The output is private and only handed off after a complete successful evaluation.
+        let stable = self.previous_model.take() == Some(planar);
         if self.output.dimensions() != frame.dimensions() {
             return Err(Issue::Format);
         }
@@ -68,7 +87,8 @@ impl Pipeline {
             } else {
                 ((p - 0.18) / 0.70).clamp(0., 1.)
             };
-            *dst = (255. * a * a * (3. - 2. * a)).round() as u8;
+            let current = (255. * a * a * (3. - 2. * a)).round() as u8;
+            *dst = if stable { edge(*dst, current) } else { current };
         }
         self.scale
             .resize(&self.small, &mut self.mask, &options)
@@ -76,7 +96,7 @@ impl Pipeline {
         if let Some(strength) = effect {
             // Use the existing model input, not a second full-size downsample.
             // Normalize by background coverage to limit color bleed at the silhouette.
-            let weighted = image::Rgba32FImage::from_fn(64, 64, |x, y| {
+            for (x, y, pixel) in self.weighted.enumerate_pixels_mut() {
                 let mut sum = [0.; 4];
                 for i in 0..4 {
                     for j in 0..4 {
@@ -88,15 +108,15 @@ impl Pipeline {
                         sum[3] += weight;
                     }
                 }
-                image::Rgba(sum)
-            });
-            let soft = imageops::blur(&weighted, f32::from(strength.clamp(1, 6)));
-            let back = RgbImage::from_fn(64, 64, |x, y| {
+                *pixel = image::Rgba(sum);
+            }
+            let soft = imageops::blur(&self.weighted, f32::from(strength.clamp(1, 6)));
+            for (x, y, pixel) in self.background.enumerate_pixels_mut() {
                 let [r, g, b, a] = soft[(x, y)].0;
-                Rgb([r, g, b].map(|v| (255. * v / a.max(1e-6)).round() as u8))
-            });
+                *pixel = Rgb([r, g, b].map(|v| (255. * v / a.max(1e-6)).round() as u8));
+            }
             self.scale
-                .resize(&back, &mut self.output, &options)
+                .resize(&self.background, &mut self.output, &options)
                 .map_err(|_| Issue::Format)?;
         }
         for ((dst, src), &a) in self
@@ -119,6 +139,7 @@ impl Pipeline {
                 }
             }
         }
+        self.previous_model = Some(planar);
         Ok(&self.output)
     }
 }
@@ -126,6 +147,46 @@ impl Pipeline {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stability_never_holds_a_disappearing_silhouette() {
+        assert_eq!(edge(100, 120), 110);
+        assert_eq!(edge(100, 200), 200);
+        for previous in 0..=255 {
+            for current in 0..=255 {
+                let alpha = edge(previous, current);
+                assert!(alpha <= current);
+                if current <= previous || current == 255 {
+                    assert_eq!(alpha, current)
+                }
+            }
+        }
+    }
+    #[test]
+    fn failure_resets_edge_history() {
+        let mut p = Pipeline::new((32, 32)).unwrap();
+        let img = RgbImage::new(32, 32);
+        p.process(&img, None, true, &mut |_, m| {
+            m.fill(0.45);
+            Ok(())
+        })
+        .unwrap();
+        p.process(&img, None, true, &mut |_, m| {
+            m.fill(0.50);
+            Ok(())
+        })
+        .unwrap();
+        assert!(p.small[(0, 0)][0] < 128);
+        assert!(
+            p.process(&img, None, true, &mut |_, _| Err(Issue::Processing))
+                .is_err()
+        );
+        p.process(&img, None, true, &mut |_, m| {
+            m.fill(0.50);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(p.small[(0, 0)][0], 128);
+    }
     #[test]
     fn invalid_masks_never_publish_a_previous_or_raw_frame() {
         assert!(Pipeline::new((0, 0)).is_err());

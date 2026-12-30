@@ -16,13 +16,13 @@ En [esta ejecución en Windows Server](https://github.com/punkable/booki-pulso/a
 | RGB a RGB con fondo verde, incluye inferencia | 6,97 ms | 8,24 ms |
 | RGB a RGB con desenfoque, incluye inferencia | 8,90 ms | 13,34 ms |
 
-El pico del conjunto de trabajo del proceso fue de 52 192 KiB. La prueba excluye captura de cámara, conversiones NV12, entrega a otras aplicaciones y carga de un juego. El resultado no predice la fluidez de videollamadas. Para Windows 11 falta implementar la [fuente de Media Foundation y el registro de cámara virtual](https://github.com/microsoft/Windows-Camera/tree/master/Samples/VirtualCamera), probar la recuperación con salida negra y verificar el consumo en reposo.
+El pico del conjunto de trabajo del proceso fue de 52 192 KiB. La prueba excluye captura de cámara, conversiones NV12, entrega a otras aplicaciones y carga de un juego. El resultado no predice la fluidez de videollamadas. La [fuente de Media Foundation](../camera/README.md) ya está integrada. Falta comprobar la recuperación y el [consumo en reposo](efficiency.md) en hardware real.
 
 ### Comparación de detalle
 
 El ejemplo `modnet` en Linux usa la [conversión de MODNet](https://huggingface.co/Xenova/modnet/tree/fa2fa546052fba4c08921230a26cc69a333fca12/onnx) de precisión completa. Descarga `model.onnx` como `modnet.onnx` y conserva el mismo retrato como `hopper.jpg`. Desde esa carpeta ejecuta `cargo run --locked --release --manifest-path RUTA/lab/camera/Cargo.toml --example modnet`. Genera dos imágenes sobre verde, con entradas de 256 × 288 y 512 × 576. [MODNet](https://github.com/ZHKKKe/MODNet) publica modelos y código bajo Apache 2.0. [Robust Video Matting](https://github.com/PeterL1n/RobustVideoMatting) usa información entre fotogramas y publica código GPLv3. La estabilidad temporal requiere una comparación con movimiento. Antes de distribuir cualquier modelo hay que revisar la procedencia y la licencia del archivo concreto.
 
-En una segunda máquina de pruebas, Linux con ONNX Runtime 1.23.2 y dos hilos de inferencia, la mediana fue de 4,54 ms para Selfie Segmentation y 125,09 ms y 565,34 ms para MODNet a 256 × 288 y 512 × 576. Se usaron 40 muestras del modelo ligero y 20 de cada tamaño de MODNet después del calentamiento. El resultado corresponde a esa CPU en la nube. La aceleración por GPU sigue pendiente.
+En una segunda máquina de pruebas, Linux con ONNX Runtime 1.23.2 y dos hilos de inferencia, la mediana fue de 4,54 ms para Selfie Segmentation y 125,09 ms y 565,34 ms para MODNet a 256 × 288 y 512 × 576. Se usaron 40 muestras del modelo ligero y 20 de cada tamaño de MODNet después del calentamiento. El resultado corresponde a esa CPU en la nube. La aplicación usa Windows ML con GPU opcional. Falta medirla en una llamada real.
 
 ## Voz sin GPU
 

@@ -80,7 +80,7 @@ impl Drop for Publisher {
 fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> Result<()> {
     let mut link = Publisher(None);
     let mut previous = None;
-    let mut copy = Vec::new();
+
     let mut output = Vec::new();
     status.store(1, Ordering::Release);
     while !stop.load(Ordering::Acquire) {
@@ -89,19 +89,21 @@ fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> R
         }
         let receiver = link.0.as_ref().filter(|ch| ch.requested());
         status.store(if receiver.is_some() { 2 } else { 1 }, Ordering::Release);
-        let frame = picture.lock().map_err(|_| Issue::Processing)?;
-        let updated = frame.updated;
-        if updated.elapsed() >= Duration::from_millis(MAX_AGE) || frame.pixels.is_empty() {
-            return Err(Issue::Processing);
-        }
-        if let Some(channel) = receiver
-            && previous != Some(updated)
-        {
+        if let Some(channel) = receiver {
+            let frame = picture.lock().map_err(|_| Issue::Processing)?.clone();
+            let updated = frame.updated;
+            if frame.pixels.is_empty()
+                || updated.elapsed() >= Duration::from_millis(MAX_AGE)
+                || previous == Some(updated)
+            {
+                // The Frame Server returns black after MAX_AGE. A dormant
+                // producer may be warming up, so keep the device registered.
+                thread::sleep(Duration::from_millis(8));
+                continue;
+            }
             let (w, h) = (frame.w, frame.h);
-            copy.clone_from(&frame.pixels);
-            drop(frame);
             output.resize(SIZE, 0);
-            if !convert(&copy, w as usize, h as usize, &mut output) {
+            if !convert(&frame.pixels, w as usize, h as usize, &mut output) {
                 return Err(Issue::Processing);
             }
             if stop.load(Ordering::Acquire) {
@@ -111,8 +113,11 @@ fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> R
             if channel.publish(&output, timestamp) {
                 previous = Some(updated)
             }
-        } else {
-            drop(frame)
+        } else if previous.take().is_some()
+            && let Some(channel) = link.0.as_ref()
+        {
+            channel.clear();
+            output = Vec::new();
         }
         thread::sleep(Duration::from_millis(if receiver.is_some() {
             10

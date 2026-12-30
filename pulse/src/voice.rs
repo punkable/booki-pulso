@@ -29,6 +29,15 @@ impl Filter {
         }
     }
 
+    /// First RNNoise output can have fade-in artifacts. DF3 uses overlap and lookahead.
+    pub fn priming_blocks(&self) -> usize {
+        match self {
+            Self::Fast(_) => 1,
+            #[cfg(feature = "quality")]
+            Self::Deep(model) => model.delay().div_ceil(HOP),
+        }
+    }
+
     pub fn process(&mut self, src: &[f32], dst: &mut [f32]) -> Result<()> {
         dst.fill(0.);
         if src.len() != HOP || dst.len() != HOP || src.iter().any(|v| !v.is_finite()) {
@@ -95,5 +104,67 @@ mod tests {
             assert_eq!(output, [0.; HOP]);
         }
         assert!(Filter::new("bypass").is_err());
+    }
+}
+
+/// A peak hold for the local panel. No voice samples or device labels retained.
+#[derive(Default)]
+pub struct CheckLevel {
+    window: Option<std::time::Instant>,
+    peak: u32,
+    last_clip: Option<std::time::Instant>,
+    completed: Option<u32>,
+}
+impl CheckLevel {
+    pub fn observe(&mut self, now: std::time::Instant, peak: u32) {
+        use std::time::Duration;
+        self.peak = self.peak.max(peak);
+        if peak >= 32000 {
+            self.last_clip = Some(now)
+        }
+        if now.saturating_duration_since(*self.window.get_or_insert(now)) >= Duration::from_secs(2)
+        {
+            self.completed = Some(self.peak);
+            self.peak = 0;
+            self.window = Some(now);
+        }
+    }
+    pub fn guidance(&self, now: std::time::Instant) -> &'static str {
+        if self
+            .last_clip
+            .is_some_and(|at| now.saturating_duration_since(at) < std::time::Duration::from_secs(2))
+        {
+            return "Cerca del límite. Baja la ganancia de entrada.";
+        }
+        match self.completed {
+            _ if self.peak >= 330 => "Señal de entrada detectada.",
+            None => "Habla con tu volumen habitual.",
+            Some(0) => "Sin señal. Revisa si el micro está silenciado.",
+            Some(1..330) => "Nivel bajo. Acércate al micrófono.",
+            _ => "Señal de entrada detectada.",
+        }
+    }
+}
+
+#[cfg(test)]
+mod guidance_tests {
+    use super::*;
+    #[test]
+    fn clipping_takes_priority_and_silence_is_not_instant() {
+        use std::time::{Duration, Instant};
+        let mut meter = CheckLevel::default();
+        let t = Instant::now();
+        let at = |ms| t + Duration::from_millis(ms);
+        meter.observe(t, 0);
+        assert!(meter.guidance(t).starts_with("Habla"));
+        meter.observe(at(2000), 0);
+        assert!(meter.guidance(at(2000)).starts_with("Sin señal"));
+        meter.observe(at(4000), 150);
+        assert!(meter.guidance(at(4000)).starts_with("Nivel bajo"));
+        meter.observe(at(4010), 5000);
+        assert!(meter.guidance(at(4010)).starts_with("Señal"));
+        meter.observe(at(4100), 32768);
+        assert!(meter.guidance(at(6000)).starts_with("Cerca"));
+        assert!(!meter.guidance(at(6150)).starts_with("Cerca"));
     }
 }

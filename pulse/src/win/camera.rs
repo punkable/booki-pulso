@@ -141,8 +141,8 @@ impl Engine {
             })
             .map_err(|_| Issue::Model)?;
         Ok(Self {
+            bytes: if session.gpu { bytes } else { Vec::new() },
             session,
-            bytes,
             pipeline: Pipeline::new(size)?,
         })
     }
@@ -163,12 +163,21 @@ impl Engine {
                 }
                 Ok(())
             })?;
+        if !session.gpu && !self.bytes.is_empty() {
+            self.bytes = Vec::new();
+        }
         Ok((output, session.gpu))
     }
 }
-struct Reader(MediaCapture, MediaFrameReader);
+struct Reader(
+    MediaCapture,
+    MediaFrameReader,
+    i64,
+    std::sync::mpsc::Receiver<()>,
+);
 impl Drop for Reader {
     fn drop(&mut self) {
+        let _ = self.1.RemoveFrameArrived(self.2);
         if let Ok(stop) = self.1.StopAsync() {
             let _ = stop.join();
         }
@@ -217,9 +226,21 @@ impl Reader {
                 });
             let Ok(reader) = reader else { continue };
             reader.SetAcquisitionMode(MediaFrameReaderAcquisitionMode::Realtime)?;
+            // Queue a single notification, never a frame. Slow inference must
+            // not accumulate camera frames or add a backlog to a call.
+            let (tx, rx) = std::sync::mpsc::sync_channel(1);
+            let token = reader.FrameArrived(&windows::Foundation::TypedEventHandler::<
+                MediaFrameReader,
+                MediaFrameArrivedEventArgs,
+            >::new(move |_, _| {
+                let _ = tx.try_send(());
+                Ok(())
+            }))?;
             if reader.StartAsync()?.join()? == MediaFrameReaderStartStatus::Success {
-                return Ok(Self(capture, reader));
+                return Ok(Self(capture, reader, token, rx));
             }
+            let _ = reader.RemoveFrameArrived(token);
+            let _ = reader.Close();
         }
         Err(windows::core::Error::from_hresult(windows::core::HRESULT(
             0x80004005u32 as i32,
@@ -231,13 +252,44 @@ pub struct Options {
     pub planar: bool,
     pub gpu: bool,
     pub effect: std::sync::Arc<std::sync::atomic::AtomicU32>,
+    pub visible: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    pub status: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 pub fn run(
     options: Options,
     running: impl Fn() -> bool,
-    mut publish: impl FnMut(&RgbImage, bool),
+    mut publish: impl FnMut(Option<(&RgbImage, bool, Instant)>),
 ) -> Result<()> {
     let _apt = Apartment::enter()?;
+    use std::sync::atomic::Ordering::Acquire;
+    let mut demand = booki_pulse::demand::VideoDemand::default();
+    let mut needed = || {
+        demand.needed(
+            Instant::now(),
+            options.visible.load(Acquire),
+            options.status.load(Acquire) == 2,
+        )
+    };
+    while running() {
+        if !needed() {
+            thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        // Drop reader, buffers, weights and WinML session together on standby.
+        session(
+            &options,
+            || running() && needed(),
+            &mut |frame, gpu, time| publish(Some((frame, gpu, time))),
+        )?;
+        publish(None);
+    }
+    Ok(())
+}
+fn session(
+    options: &Options,
+    mut running: impl FnMut() -> bool,
+    publish: &mut impl FnMut(&RgbImage, bool, Instant),
+) -> Result<()> {
     let model = if options.planar {
         models::MODNET
     } else {
@@ -254,12 +306,21 @@ pub fn run(
     let mut pixels = Vec::new();
     let mut buffer = None;
     while running() {
+        if reader.3.recv_timeout(Duration::from_millis(100)).is_err() {
+            if last.elapsed() > Duration::from_secs(5) {
+                return Err(Issue::Device);
+            }
+            continue;
+        }
+        if !running() {
+            break;
+        }
         let start = Instant::now();
         let Ok(sample) = reader.1.TryAcquireLatestFrame() else {
             if last.elapsed() > Duration::from_secs(5) {
                 return Err(Issue::Device);
             }
-            thread::sleep(Duration::from_millis(6));
+
             continue;
         };
         let image = sample
@@ -271,10 +332,16 @@ pub fn run(
             image.PixelHeight().map_err(|_| Issue::Format)? as u32,
         );
         if let Some(data) = bytes.take() {
+            // A cold model load can take longer than the lifetime of a frame.
+            // Release that sample, then acquire a fresh one before publishing.
+            let _ = image.Close();
+            let _ = sample.Close();
             engine = Some(Engine::new(data, options.planar, options.gpu, (w, h))?);
             frame = RgbImage::new(w, h);
             pixels.resize((w * h * 4) as usize, 0u8);
             buffer = Some(Buffer::Create(pixels.len() as u32).map_err(|_| Issue::Format)?);
+            last = Instant::now();
+            continue;
         }
         if frame.dimensions() != (w, h) {
             return Err(Issue::Format);
@@ -297,7 +364,7 @@ pub fn run(
         };
         let (result, gpu) = processor.apply(&frame, blur)?;
         if running() {
-            publish(result, gpu);
+            publish(result, gpu, start);
         }
         last = Instant::now();
         thread::sleep(Duration::from_millis(33).saturating_sub(start.elapsed()));

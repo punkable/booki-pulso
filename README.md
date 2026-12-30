@@ -22,7 +22,15 @@ La [cámara virtual de Pulse](camera/README.md) usa Media Foundation de Windows 
 
 Para la voz, **Destino de la voz → Enviar a llamadas** reutiliza un cable estándar si está listo. Si falta, puedes abrir la guía. Los medidores y la escucha por auriculares funcionan sin instalar el cable. Pulse conserva los dispositivos predeterminados y deja la salida de 16 canales fuera de los selectores.
 
-El programa solo publica resultados procesados al compartir. Si el filtro falla, termina la salida afectada. Si deja de recibir imágenes recientes, retira la vista y detiene la emisión. Las demás aplicaciones que lean ese canal pueden recibir la misma señal. El recorte puede mostrar partes del fondo. Comprueba la imagen antes de compartir y evita elegir los dispositivos físicos en la aplicación receptora.
+El programa solo publica resultados procesados al compartir. Si el filtro falla, termina la salida afectada. Si faltan fotogramas recientes, la fuente entrega negro y espera imágenes válidas. Las demás aplicaciones que lean ese canal pueden recibir la misma señal. El recorte puede mostrar partes del fondo. Comprueba la imagen antes de compartir y evita elegir los dispositivos físicos en la aplicación receptora.
+
+## Durante la llamada
+
+- Si minimizas Pulse sin aplicaciones leyendo la cámara, a los dos segundos se libera la webcam. Restaurar el panel o abrir la cámara virtual previamente compartida reactiva la captura. Para impedir que una aplicación la reactive, pulsa **Dejar de compartir**. El micrófono continúa según tu selección.
+- En la rama de integración, el widget de Booki recupera su ventana de Pulse al volver a pulsarlo. Al actualizar la lista se conserva la selección de cámara y micrófono durante la sesión. Si falta un dispositivo elegido, selecciona otro explícitamente.
+- En **Solo niveles**, habla durante unos segundos. La prueba te avisa si no hay señal, si es baja o si está cerca de saturar. **Ligera** incluye el filtro local de llamadas. La compilación completa añade **Equilibrada** e **Intensa**.
+
+Consulta las [mediciones y pruebas de consumo](lab/efficiency.md).
 
 ## Recursos y privacidad
 
@@ -33,7 +41,7 @@ El programa solo publica resultados procesados al compartir. Si el filtro falla,
 
 ## Compilar en Windows
 
-Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `./build-camera.ps1` en PowerShell y abre `target/release/booki-pulse.exe`. Una compilación directa sin `PULSE_CAMERA_DLL` deja disponible la vista previa privada. Con `--features live` el panel solo incluye el filtro local ligero. Sin características opcionales se obtiene el diagnóstico de consola.
+Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `./build-camera.ps1` en PowerShell y abre `target/release/booki-pulse.exe`. Una compilación directa sin `PULSE_CAMERA_DLL` deja disponible la vista previa privada. Ejecuta `./build-camera.ps1 -Light` para conservar la cámara virtual y el filtro local ligero sin los pesos de DeepFilterNet3. Sin características opcionales se obtiene el diagnóstico de consola.
 
 La [prueba de integración](.github/workflows/live.yml) ejecuta los tres filtros con señales sintéticas, verifica ambos modelos con el retrato público de Grace Hopper y captura el panel Direct2D real con niveles de ejemplo. No instala dispositivos ni abre sensores. Las [mediciones de laboratorio](lab/README.md) no representan el consumo de una videollamada completa.
 

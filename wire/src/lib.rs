@@ -20,6 +20,37 @@ pub fn convert(src: &[u8], w: usize, h: usize, dst: &mut [u8]) -> bool {
     if dst.len() != SIZE {
         return false;
     }
+    #[cfg(feature = "simd")]
+    if (w, h) == (WIDTH, HEIGHT) && src.len() == 4 * Y {
+        use yuv::{
+            BufferStoreMut::Borrowed, YuvBiPlanarImageMut, YuvConversionMode, YuvRange,
+            YuvStandardMatrix,
+        };
+        let (luma, uv) = dst.split_at_mut(Y);
+        let mut planes = YuvBiPlanarImageMut {
+            y_plane: Borrowed(luma),
+            uv_plane: Borrowed(uv),
+            y_stride: WIDTH as u32,
+            uv_stride: WIDTH as u32,
+            width: WIDTH as u32,
+            height: HEIGHT as u32,
+        };
+        if yuv::bgra_to_yuv_nv12(
+            &mut planes,
+            src,
+            (WIDTH * 4) as u32,
+            YuvRange::Limited,
+            YuvStandardMatrix::Bt601,
+            YuvConversionMode::Balanced,
+        )
+        .is_ok()
+        {
+            return true;
+        }
+    }
+    scalar(src, w, h, dst)
+}
+fn scalar(src: &[u8], w: usize, h: usize, dst: &mut [u8]) -> bool {
     blank(dst);
     if !(2..=1920).contains(&w) || !(2..=1080).contains(&h) || src.len() != w * h * 4 {
         return false;
@@ -85,5 +116,56 @@ mod tests {
         assert!(convert(&[0, 0, 255, 255].repeat(16 * 9), 16, 9, &mut buf));
         assert_eq!((buf[0], buf[Y - 1], buf[Y], buf[Y + 1]), (82, 82, 90, 240));
         assert!(!convert(&[], usize::MAX, 10, &mut buf));
+    }
+
+    #[test]
+    #[cfg(feature = "simd")]
+    fn accelerated_conversion_respects_planes_range_and_chroma() {
+        let mut expected = vec![0; SIZE];
+        let mut actual = vec![0; SIZE];
+        let mut seed = 91u32;
+        let pixels: Vec<u8> = (0..Y * 4)
+            .map(|_| {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed >> 24) as u8
+            })
+            .collect();
+        assert!(scalar(&pixels, WIDTH, HEIGHT, &mut expected));
+        assert!(convert(&pixels, WIDTH, HEIGHT, &mut actual));
+        let difference = actual
+            .iter()
+            .zip(expected)
+            .map(|(a, b)| a.abs_diff(b))
+            .max()
+            .unwrap();
+        assert!(difference <= 2, "maximum channel difference {difference}");
+        assert!(!convert(&pixels[4..], WIDTH, HEIGHT, &mut actual));
+        assert!(actual[..Y].iter().all(|v| *v == 16));
+        assert!(actual[Y..].iter().all(|v| *v == 128));
+    }
+    #[test]
+    #[ignore = "manual synthetic timing in release mode"]
+    fn timing_720p() {
+        use std::{hint::black_box, time::Instant};
+        let input: Vec<u8> = (0..Y * 4).map(|x| x.wrapping_mul(53) as u8).collect();
+        let mut output = vec![0; SIZE];
+        for (name, op) in [
+            (
+                "scalar",
+                scalar as fn(&[u8], usize, usize, &mut [u8]) -> bool,
+            ),
+            ("active", convert),
+        ] {
+            let mut times = Vec::new();
+            for i in 0..130 {
+                let start = Instant::now();
+                assert!(op(black_box(&input), WIDTH, HEIGHT, black_box(&mut output)));
+                if i >= 10 {
+                    times.push(start.elapsed())
+                }
+            }
+            times.sort_unstable();
+            println!("{name} median {:?} p95 {:?}", times[59], times[113]);
+        }
     }
 }

@@ -12,3 +12,8 @@ publish = false
 [profile.release]
 lto = "thin"
 strip = true
+
+# Keep the conversion kernels in separate objects so the Windows linker can
+# discard unrelated pixel formats even in non-LTO test builds.
+[profile.release.package.yuv]
+codegen-units = 256

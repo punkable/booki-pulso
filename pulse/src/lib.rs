@@ -171,6 +171,12 @@ impl Blocks {
         })
     }
 
+    pub fn discard(&mut self) {
+        self.input.fill(0.);
+        self.filtered.fill(0.);
+        self.used = 0;
+    }
+
     pub fn feed(
         &mut self,
         bytes: &[u8],
@@ -197,6 +203,29 @@ impl Blocks {
 #[cfg(all(test, feature = "vb-cable"))]
 mod stream_tests {
     use super::*;
+    #[test]
+    fn discontinuity_drops_the_old_partial_block() {
+        let mut b = Blocks::new(480).unwrap();
+        b.feed(&[0; 479 * 4], |_, _| unreachable!(), |_| unreachable!())
+            .unwrap();
+        b.discard();
+        let new = 0.25f32.to_le_bytes().repeat(480);
+        let mut called = false;
+        b.feed(
+            &new,
+            |src, dst| {
+                assert!(src.iter().all(|x| *x == 0.25));
+                dst.fill(0.1);
+                Ok(())
+            },
+            |_| {
+                called = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(called);
+    }
     #[test]
     fn uneven_packets_preserve_sequence_and_only_send_processed_audio() {
         let mut blocks = Blocks::new(480).unwrap();
@@ -252,3 +281,6 @@ pub mod voice;
 
 #[cfg(feature = "live")]
 pub mod portrait;
+
+#[cfg(feature = "live")]
+pub mod demand;

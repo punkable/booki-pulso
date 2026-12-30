@@ -1,5 +1,6 @@
-//! Machine COM registration for the Windows frame server. Only the embedded
-//! image is accepted. Neither the destination nor source is a CLI parameter.
+//! Only the embedded image can be installed. Also recognize the exact
+//! already-installed first x64 preview, whose v2 channel and COM ABI match.
+//! Neither the destination nor source is a CLI parameter.
 use super::{Issue, Result, program_files};
 use pulse_wire::channel::{KEY, entry, user, wide};
 use sha2::{Digest, Sha256};
@@ -40,15 +41,31 @@ fn plain(path: &Path, dir: bool) -> bool {
 fn verified(path: &Path) -> bool {
     plain(path, false) && fs::read(path).is_ok_and(|b| b == DLL)
 }
+const PREVIOUS: &str = "31bf136f79c3a68058790f83972852e56f8a1243145393d31f00bce2335471df";
+fn registered() -> Option<PathBuf> {
+    let current = location().ok()?;
+    let folder = current.parent()?;
+    if !plain(folder, true) || entry("PulseUser")? != user()? || entry("ThreadingModel")? != "Both"
+    {
+        return None;
+    }
+    let name = entry("")?;
+    if name == current.to_str()? {
+        return verified(&current).then_some(current);
+    }
+    // Never follow a registry-provided path or trust the filename alone.
+    let old = folder.join(format!("PulseCamera-{PREVIOUS}.dll"));
+    if name != old.to_str()? {
+        return None;
+    }
+    let meta = fs::symlink_metadata(&old).ok()?;
+    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() != 1_059_840 {
+        return None;
+    }
+    (format!("{:x}", Sha256::digest(fs::read(&old).ok()?)) == PREVIOUS).then_some(old)
+}
 pub fn installed() -> bool {
-    let (Ok(path), Some(sid)) = (location(), user()) else {
-        return false;
-    };
-    entry("PulseUser") == Some(sid)
-        && entry("").as_deref() == path.to_str()
-        && entry("ThreadingModel").as_deref() == Some("Both")
-        && plain(path.parent().unwrap(), true)
-        && verified(&path)
+    registered().is_some()
 }
 fn register(path: &str, sid: &str) -> Result<()> {
     unsafe {
@@ -88,13 +105,17 @@ pub fn apply(remove: bool, sid: &str) -> Result<()> {
     if unsafe { IsUserAnAdmin() } == 0 || user().as_deref() != Some(sid) {
         return Err(Issue::Device);
     }
-    let path = location()?;
+    let path = if remove {
+        registered().ok_or(Issue::NotInstalled)?
+    } else {
+        if installed() {
+            return Ok(());
+        }
+        location()?
+    };
     let dir = path.parent().unwrap();
     let name = path.to_str().ok_or(Issue::Device)?;
     if remove {
-        if !installed() {
-            return Err(Issue::NotInstalled);
-        }
         unsafe {
             if RegDeleteKeyW(HKEY_LOCAL_MACHINE, wide(KEY).as_ptr()) != 0 {
                 return Err(Issue::Device);

@@ -131,6 +131,11 @@ pub fn run(
     let result = (|| {
         ready()?;
         let mut lost = 0;
+        let priming = match &engine {
+            Engine::Local(model) => model.priming_blocks(),
+            Engine::Nvidia(_) => 1,
+        };
+        let mut warm = priming;
         while running() {
             event.wait_for_event(1000).map_err(map)?;
             while running() && source.get_next_packet_size().map_err(map)?.unwrap_or(0) > 0 {
@@ -144,12 +149,17 @@ pub fn run(
                 }
                 // Discard stale state on a discontinuity instead of inserting old samples.
                 if info.flags.data_discontinuity {
-                    blocks = Blocks::new(size)?;
+                    blocks.discard();
+                    warm = priming;
                 }
                 blocks.feed(
                     data,
                     |src, dst| {
                         engine.process(src, dst)?;
+                        if warm != 0 {
+                            dst.fill(0.);
+                            warm -= 1;
+                        }
                         meter(peak(src), peak(dst));
                         Ok(())
                     },

@@ -71,8 +71,9 @@ impl Sources {
         }
     }
 }
+#[derive(Clone)]
 pub(super) struct Picture {
-    pub(super) pixels: Vec<u8>,
+    pub(super) pixels: Arc<Vec<u8>>,
     pub(super) w: i32,
     pub(super) h: i32,
     gpu: bool,
@@ -82,7 +83,7 @@ pub(super) struct Picture {
 impl Picture {
     fn new() -> Self {
         Self {
-            pixels: vec![],
+            pixels: Arc::default(),
             w: 0,
             h: 0,
             gpu: false,
@@ -93,14 +94,14 @@ impl Picture {
     fn update(&mut self, rgb: &RgbImage, gpu: bool) {
         self.w = rgb.width() as i32;
         self.h = rgb.height() as i32;
-        self.pixels.resize((self.w * self.h * 4) as usize, 0);
-        for (out, p) in self
-            .pixels
-            .as_chunks_mut::<4>()
-            .0
-            .iter_mut()
-            .zip(rgb.pixels())
-        {
+        // Rotate two buffers in the common case. If a slow reader still
+        // owns the older one, keep it immutable until that reader finishes.
+        if Arc::get_mut(&mut self.pixels).is_none() {
+            self.pixels = Arc::default()
+        }
+        let target = Arc::get_mut(&mut self.pixels).unwrap();
+        target.resize((self.w * self.h * 4) as usize, 0);
+        for (out, p) in target.as_chunks_mut::<4>().0.iter_mut().zip(rgb.pixels()) {
             *out = [p[2], p[1], p[0], 255];
         }
         self.gpu = gpu;
@@ -135,11 +136,17 @@ struct Panel {
     frame: Arc<Mutex<Picture>>,
     meters: Arc<[AtomicU32; 2]>,
     levels: [u32; 2],
+    check_level: booki_pulse::voice::CheckLevel,
+    audio_ready: Arc<AtomicBool>,
+    chosen_camera: Option<String>,
+    chosen_mic: Option<String>,
     cam: Option<Job>,
     share: Option<Job>,
     setup: Option<Job>,
     installed: bool,
     status: Arc<AtomicU32>,
+    visible: Arc<AtomicBool>,
+    drawn: Option<Instant>,
     share_state: u32,
     receiver: String,
     notice: String,
@@ -299,11 +306,17 @@ impl Panel {
             frame: Arc::new(Mutex::new(Picture::new())),
             meters: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             levels: [0, 0],
+            check_level: Default::default(),
+            audio_ready: Arc::new(AtomicBool::new(false)),
+            chosen_camera: None,
+            chosen_mic: None,
             cam: None,
             share: None,
             setup: None,
             installed: !fixture && super::camera_install::installed(),
             status: Arc::new(AtomicU32::new(0)),
+            visible: Arc::new(AtomicBool::new(true)),
+            drawn: None,
             share_state: u32::MAX,
             notice: String::new(),
             receiver: String::new(),
@@ -363,6 +376,12 @@ impl Panel {
         }
         self.cam_note = "Cámara apagada".into();
         self.mic_note = "Micrófono apagado".into();
+        if let Some((_, id)) = self.devices.cameras.get(index(self.hwnd, CAM)) {
+            self.chosen_camera = Some(id.clone())
+        }
+        if let Some((_, id)) = self.devices.mics.get(index(self.hwnd, MIC)) {
+            self.chosen_mic = Some(id.clone())
+        }
         self.devices = if self.fixture {
             Sources {
                 cameras: vec![("Imagen pública de prueba".into(), String::new())],
@@ -377,7 +396,10 @@ impl Panel {
         };
         let d = &self.devices;
         let hwnd = self.hwnd;
-        let selected = std::env::var("BOOKI_PULSE_INPUT").unwrap_or_default();
+        let selected = self
+            .chosen_mic
+            .clone()
+            .unwrap_or_else(|| std::env::var("BOOKI_PULSE_INPUT").unwrap_or_default());
         let mut preferred = d.mics.iter().position(|(_, id)| *id == selected);
         if !self.fixture
             && preferred.is_none()
@@ -390,7 +412,16 @@ impl Panel {
                 .and_then(|k| d.mics.iter().position(|(_, id)| *id == k));
         }
         for (id, items, active) in [
-            (CAM, &d.cameras, 0),
+            (
+                CAM,
+                &d.cameras,
+                self.chosen_camera.as_ref().map_or(0, |id| {
+                    d.cameras
+                        .iter()
+                        .position(|(_, v)| v == id)
+                        .unwrap_or(usize::MAX)
+                }),
+            ),
             (MIC, &d.mics, preferred.unwrap_or(usize::MAX)),
         ] {
             let labels: Vec<_> = items.iter().map(|(name, _)| name.as_str()).collect();
@@ -546,6 +577,9 @@ impl Panel {
             let mut job = slot.take().unwrap();
             let failed = !job.task.take().unwrap().join().is_ok_and(|r| r.is_ok());
             let cancelled = job.stop.load(Ordering::Acquire);
+            if !setup {
+                self.status.store(0, Ordering::Release);
+            }
             if setup {
                 self.installed = super::camera_install::installed();
                 self.notice = if failed {
@@ -586,6 +620,7 @@ impl Panel {
         }
         let hwnd = self.hwnd;
         let Some((_, camera)) = self.devices.cameras.get(index(hwnd, CAM)) else {
+            self.cam_note = "Elige una cámara para continuar.".into();
             return;
         };
         let options = camera::Options {
@@ -593,6 +628,8 @@ impl Panel {
             planar: index(hwnd, QUALITY) == 1,
             gpu: index(hwnd, GPU) == 0,
             effect: self.effect.clone(),
+            visible: self.visible.clone(),
+            status: self.status.clone(),
         };
         let picture = self.frame.clone();
         self.cam_note = "Preparando el modelo y la cámara…".into();
@@ -600,19 +637,32 @@ impl Panel {
         SetTimer(hwnd, 1, 33, None);
         self.cam = Some(Job::new(move |stop| {
             let mut frames = 0;
+            let mut fps = 0;
+            let mut back = Picture::new();
             let mut start = Instant::now();
             camera::run(
                 options,
                 || !stop.load(Ordering::Acquire),
-                |rgb, gpu| {
-                    let mut slot = picture.lock().unwrap_or_else(|e| e.into_inner());
-                    slot.update(rgb, gpu);
+                |event| {
+                    let Some((rgb, gpu, captured)) = event else {
+                        back = Picture::new();
+                        *picture.lock().unwrap_or_else(|e| e.into_inner()) = Picture::new();
+                        start = Instant::now();
+                        fps = 0;
+                        frames = 0;
+                        return;
+                    };
+                    back.update(rgb, gpu);
+                    back.updated = captured;
                     frames += 1;
                     if start.elapsed() >= Duration::from_secs(1) {
-                        slot.fps = (frames as f32 / start.elapsed().as_secs_f32()).round() as u32;
+                        fps = (frames as f32 / start.elapsed().as_secs_f32()).round() as u32;
                         start = Instant::now();
                         frames = 0;
                     }
+                    back.fps = fps;
+                    let mut slot = picture.lock().unwrap_or_else(|e| e.into_inner());
+                    std::mem::swap(&mut *slot, &mut back);
                 },
             )
         }));
@@ -683,6 +733,9 @@ impl Panel {
         for meter in self.meters.iter() {
             meter.store(0, Ordering::Relaxed);
         }
+        self.check_level = Default::default();
+        self.audio_ready.store(false, Ordering::Release);
+        let ready = self.audio_ready.clone();
         let meters = self.meters.clone();
         self.mic = Some(Job::new(move |stop| {
             direct::run(
@@ -693,7 +746,10 @@ impl Panel {
                         m.fetch_max((v.min(1.) * 32768.) as u32, Ordering::Relaxed);
                     }
                 },
-                || Ok(()),
+                || {
+                    ready.store(true, Ordering::Release);
+                    Ok(())
+                },
             )
         }));
     }
@@ -741,19 +797,42 @@ impl Panel {
             );
             InvalidateRect(self.hwnd, null(), 0);
         }
+        let visible = IsIconic(self.hwnd) == 0;
+        if self.visible.swap(visible, Ordering::AcqRel) != visible {
+            SetTimer(self.hwnd, 1, if visible { 33 } else { 150 }, None);
+            if !visible {
+                paint::release_preview();
+            } else {
+                InvalidateRect(self.hwnd, null(), 0);
+            }
+        }
         self.poll_output();
         if self.mic.is_none() && self.cam.is_none() && self.setup.is_none() && self.share.is_none()
         {
             KillTimer(self.hwnd, 1);
         }
         if self.mic.is_some() {
-            for (level, meter) in self.levels.iter_mut().zip(self.meters.iter()) {
-                *level = meter.swap(0, Ordering::Relaxed).max(*level * 7 / 8);
+            for (i, (level, meter)) in self.levels.iter_mut().zip(self.meters.iter()).enumerate() {
+                let peak = meter.swap(0, Ordering::Relaxed);
+                if i == 0 && self.audio_ready.load(Ordering::Acquire) {
+                    self.check_level.observe(Instant::now(), peak);
+                }
+                *level = peak.max(*level * 7 / 8);
             }
-            InvalidateRect(self.hwnd, &rect(630, 200, 330, 130), 0);
+            if visible {
+                InvalidateRect(self.hwnd, &rect(630, 103, 330, 438), 0);
+            }
         }
-        if self.cam.is_some() {
-            InvalidateRect(self.hwnd, &rect(40, 150, 544, 310), 0);
+        if visible && self.cam.is_some() {
+            let latest = self.frame.lock().ok().and_then(|pic| {
+                (!pic.pixels.is_empty()
+                    && pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE))
+                .then_some(pic.updated)
+            });
+            if self.drawn != latest {
+                self.drawn = latest;
+                InvalidateRect(self.hwnd, &rect(40, 150, 544, 310), 0);
+            }
         }
     }
 }
@@ -779,6 +858,8 @@ impl Panel {
                 }
             }
 
+            MIC if self.mic.is_none() => self.mic_note = "Micrófono apagado".into(),
+            CAM if self.cam.is_none() => self.cam_note = "Cámara apagada".into(),
             DEST => {
                 let i = index(self.hwnd, DEST);
                 caption(
