@@ -246,3 +246,6 @@ mod stream_tests {
 pub mod cable;
 
 pub mod inputs;
+
+#[cfg(feature = "live")]
+pub mod voice;

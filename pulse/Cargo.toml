@@ -13,3 +13,17 @@ windows-core = "0.101"
 [features]
 # Keep real sensor access out of the diagnostic binary consumed by Booki.
 vb-cable = []
+live = ["vb-cable","dep:nnnoiseless","dep:fast_image_resize","dep:image","dep:windows","windows-sys/Win32_Graphics_Gdi","windows-sys/Win32_UI_Controls","windows-sys/Win32_UI_HiDpi","windows-sys/Win32_Networking_WinHttp","windows-sys/Win32_UI_Input_KeyboardAndMouse"]
+quality = ["live","dep:deep-filter-rt","dep:ndarray"]
+
+[dependencies]
+nnnoiseless = { version = "=0.5.2", default-features = false, optional = true }
+deep-filter-rt = { version = "=0.2.1", optional = true }
+ndarray = { version = "0.17", optional = true }
+fast_image_resize = { version = "6.2", features = ["image"], optional = true }
+image = { version = "0.25", default-features = false, optional = true }
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62.2"
+optional = true
+features = ["AI_MachineLearning","Media_Capture_Frames","Media_MediaProperties","Media_Devices","Graphics_Imaging","Devices_Enumeration","Foundation_Collections","Storage_Streams","Win32_System_WinRT","Win32_Graphics_Dxgi","Win32_Graphics_Dxgi_Common"]
