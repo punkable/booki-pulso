@@ -52,7 +52,11 @@ impl Voice {
             ok(set(handle, c"model_path".as_ptr(), path.as_ptr()))?;
             ok(value(handle, c"use_default_gpu".as_ptr(), 1))?;
             ok(value(handle, c"input_sample_rate".as_ptr(), 48000))?;
-            ok(strength(handle, c"intensity_ratio".as_ptr(), 1.0))?;
+            let ratio = booki_pulse::inputs::intensity(
+                &std::env::var("BOOKI_PULSE_DENOISE").unwrap_or_default(),
+            )
+            .ok_or(Issue::Usage)?;
+            ok(strength(handle, c"intensity_ratio".as_ptr(), ratio))?;
             ok(load(handle))?;
             let get = |name: &CStr| -> Result<u32> {
                 let mut n = 0;
@@ -160,19 +164,7 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
     if super::inventory::read(&devices)?.route() != booki_pulse::cable::Route::Ready {
         return Err(Issue::Device.into());
     }
-    let mic = devices.get_default_device(Direction::Capture)?;
-    if is_broadcast(&mic)
-        || mic
-            .get_interface_friendlyname()?
-            .to_ascii_lowercase()
-            .contains("vb-audio")
-        || mic
-            .get_friendlyname()?
-            .to_ascii_lowercase()
-            .starts_with("cable ")
-    {
-        return Err(Issue::Device.into());
-    }
+    let mic = super::input::selected(&devices)?;
     let outputs = devices.get_device_collection(Direction::Render)?;
     let mut destination = None;
     for i in 0..outputs.get_nbr_devices()? {

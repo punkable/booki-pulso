@@ -29,3 +29,6 @@ assert invoke("--audio-plan", "--install") == (1,["ERROR USAGE"])
 print(lines[0])
 assert invoke("--cable-settings", "not-an-endpoint") == (1, ["ERROR USAGE"])
 assert invoke("--cable-settings", "extra") == (1, ["ERROR DEVICE"])
+
+assert invoke("--test-input") == (1, ["ERROR USAGE"])
+assert invoke("--local-inputs", "bad")[0] == 1

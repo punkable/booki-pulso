@@ -179,6 +179,7 @@ fn usage(stage: &str) {
     }
 }
 mod audio;
+pub mod input;
 mod inventory;
 pub use inventory::settings;
 pub fn plan() {
