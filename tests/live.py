@@ -20,5 +20,7 @@ urllib.request.urlretrieve(
     "pulse/hopper.jpg")
 subprocess.run(["cargo","test","--locked","--release","--features","quality",
                 "--bin","booki-pulse","hosted_panel","--","--ignored","--nocapture"],check=True)
-Path("pulse/pulse-live.png").rename("pulse-live.png")
-assert Path("pulse-live.png").stat().st_size > 30000
+for name in ("pulse-live.png","pulse-idle.png"):
+    (Path("pulse") / name).rename(name)
+    assert Path(name).stat().st_size > 30000
+assert Path("pulse-live.png").stat().st_size > Path("pulse-idle.png").stat().st_size + 50000

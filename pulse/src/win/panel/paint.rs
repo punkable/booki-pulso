@@ -191,12 +191,11 @@ impl Brush {
             }
             MIC | AUDIO => {
                 self.ring([x - 3.5, y - 9., 7., 12.], 3.5, c);
-                self.box4([x - 7.5, y - 1., 15., 8.], 5., c);
-                self.box4(
-                    [x - 6., y - 2., 12., 7.5],
-                    4.,
-                    if id == MIC { 0x25473f } else { GOLD },
-                );
+                for i in 0..12 {
+                    let a = i as f32 * std::f32::consts::PI / 12.;
+                    let z = (i + 1) as f32 * std::f32::consts::PI / 12.;
+                    l(7. * a.cos(), 6. * a.sin(), 7. * z.cos(), 6. * z.sin());
+                }
                 l(0., 6., 0., 10.);
                 l(-3.5, 10., 3.5, 10.);
             }
@@ -303,7 +302,7 @@ pub(super) unsafe fn button(
         let effect = matches!(id, SOFT | STRONG | GREEN);
         let muted = state & ODS_DISABLED != 0;
         let pressed = state & ODS_SELECTED != 0;
-        let base = if matches!(id, CABLE | REFRESH) {
+        let base = if matches!(id, CABLE | REFRESH | QUALITY | GPU) {
             BG
         } else {
             CARD
@@ -467,7 +466,11 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             b.icon(CAM, 312., 273., GOLD);
             b.text(&p.cam_note, [48., 324., 528., 26.], -16, INK, true);
             b.text(
-                "La primera vez se descarga el modelo elegido.",
+                if p.devices.cameras.is_empty() {
+                    "Permite el acceso a la cámara en Windows."
+                } else {
+                    "La primera vez se descarga el modelo elegido."
+                },
                 [48., 351., 528., 21.],
                 13,
                 SUB,
@@ -494,21 +497,14 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             );
         }
         let is_on = p.mic.is_some();
-        let note = if p.fixture {
-            "Señal de prueba"
+        let note = if p.fixture && is_on {
+            "Ejemplo"
         } else if is_on {
             "Activo"
         } else {
             "Apagado"
         };
-        txt(
-            note,
-            846.,
-            108.,
-            111.,
-            -13,
-            if is_on || p.fixture { MINT } else { SUB },
-        );
+        txt(note, 846., 108., 111., -13, if is_on { MINT } else { SUB });
         b.box4([636., 207., 320., 117.], 13., 0x222222);
         for (i, label) in ["Entrada", "Voz filtrada"].into_iter().enumerate() {
             let y = 216. + i as f32 * 50.;
@@ -553,9 +549,18 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             "Elige CABLE Output en la otra aplicación."
         };
         txt(hint, 636., 492., 320., 13, if is_on { MINT } else { SUB });
-        if !p.devices.cable && !is_on {
+        if is_on {
             txt(
-                "Para llamadas puedes activar VB-CABLE.",
+                "Detén el micrófono para cambiar la salida.",
+                636.,
+                514.,
+                320.,
+                12,
+                SUB,
+            );
+        } else if !p.devices.cable {
+            txt(
+                "Para oírte, elige tus auriculares arriba.",
                 636.,
                 514.,
                 320.,
@@ -566,7 +571,11 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         b.icon(DEST, 36., 647., SUB);
         txt(
             if p.fixture {
-                "Prueba de Windows con un retrato público y niveles de ejemplo."
+                if is_on {
+                    "Prueba de Windows con un retrato público y niveles de ejemplo."
+                } else {
+                    "Prueba de Windows con dispositivos de ejemplo y sensores apagados."
+                }
             } else {
                 "Procesamiento local. La cámara y el micrófono se activan por separado."
             },

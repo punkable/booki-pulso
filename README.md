@@ -1,62 +1,47 @@
-# Pulse · Booki
+# Pulse · por Booki
 
-Complemento experimental de voz y cámara para Windows 11 x64. El prototipo de voz usa NVIDIA Audio Effects en GeForce RTX 40. La [prueba de cámara local](lab/README.md) usa Windows ML en CPU. Ninguna de las dos rutas necesita la aplicación NVIDIA Broadcast. La cámara virtual para videollamadas sigue pendiente.
+Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windows 11 x64. Esta rama es una prueba en Rust. Puedes usar los dos efectos sin NVIDIA Broadcast, sin cuenta de NVIDIA y sin instalar controladores para la vista previa.
 
-## En la vista previa de Booki
+## Probar una llamada en privado
 
-La integración se prueba en la [rama de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx) con un ejecutable de Pulse verificado. El canal estable aún no incluye esta pantalla.
+1. Abre **booki-pulse.exe** de la compilación completa. La cámara y el micrófono empiezan apagados. También puedes abrir Pulse desde el dock en la [rama de integración de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx). La versión estable del dock todavía no incluye este panel.
+2. Selecciona la cámara y pulsa **Encender cámara**. Cambia entre **Difuso suave**, **Difuso intenso** y **Fondo verde** durante la prueba. La primera vez necesitas conexión para descargar el modelo que elijas. Si cambias de modelo o de procesador, apaga primero la cámara.
+3. Elige un micrófono. Con **Solo niveles** y **Probar micrófono** verás la entrada y la voz filtrada. Para oírte, detén la prueba, selecciona tus auriculares en **Escucha y salida** y pulsa **Escuchar mi voz**. La escucha comienza con volumen atenuado para reducir el riesgo de acople.
+4. En Booki, **Medir voz · 3 s** comprueba si el micrófono recibe señal. **Abrir Pulse** permite comparar en directo. Los ajustes de entrada y filtro de Booki se usan como preferencias iniciales. Los cambios dentro del panel duran esa sesión.
+5. Para cambiar de dispositivo, detén el canal y elige otro. Si acabas de conectar un dispositivo, detén ambos y pulsa **Actualizar lista**. Si Windows deniega el acceso, revisa **Configuración → Privacidad y seguridad** y el permiso para aplicaciones de escritorio.
 
-1. Abre **Ajustes → Pulse** y elige el micrófono de Windows, el de comunicaciones o una entrada concreta. La elección se guarda solo para Pulse. Comprueba el nombre que figura debajo del selector. Si desconectas un dispositivo, actualiza la lista antes de usar otro.
-2. **Probar 3 s** mide el pico de entrada y avisa si hay silencio o saturación. La prueba usa el micrófono, sin guardar ni reproducir audio. Ajusta la supresión de ruido en el selector.
-3. Para enviar voz a otra aplicación, revisa Audio Effects y, después, VB-CABLE. Una instalación requiere confirmación y permisos de Windows. Revisa los [efectos sobre tus dispositivos de sonido](setup/README.md) antes de aceptar.
-4. Confirma **Enviar voz filtrada** solo cuando quieras compartir audio. Selecciona **CABLE Output** en la aplicación receptora. Puedes detener la transmisión en Pulse. El cable es compartido y cualquier aplicación que lo escuche puede recibir tu voz. Si falla el filtro, Pulse deja de transmitir. No garantiza silencio de otras aplicaciones que envíen audio al mismo cable.
+## Compartir en Discord, Teams, OBS o el navegador
 
-La integración de audio en vivo necesita validación en una RTX física. Las pruebas automatizadas comprueban los paquetes, el protocolo y la interfaz. No ejecutan los instaladores ni abren sensores.
+| Quiero | Qué hago en Pulse | Qué elijo en la otra aplicación |
+| --- | --- | --- |
+| Solo previsualizar | Mantengo la vista local y los medidores | Nada |
+| Enviar voz | Con un cable estándar disponible, elijo **Compartir · VB-CABLE** y confirmo | **CABLE Output** o su nombre personalizado |
+| Enviar vídeo | Con la cámara virtual de OBS ya registrada, enciendo la cámara y pulso **Compartir · OBS Virtual Camera** | **OBS Virtual Camera** |
 
-## Probar los motores
+La salida de vídeo es experimental y reutiliza el [protocolo de memoria compartida de OBS](https://github.com/obsproject/obs-studio/blob/master/plugins/win-dshow/shared-memory-queue.c). Deja apagada la emisión de la cámara virtual en OBS. Pulse rechaza un canal ocupado. No instala OBS ni registra una cámara propia. Hace falta validar la recepción en cada aplicación y en hardware real.
 
-1. Revisa el controlador y los requisitos de [NVIDIA](https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-sdk/resources/). Para la voz, elige Audio Effects para RTX 40 (Ada) y la carpeta predeterminada. El [instalador de vídeo 0.7.6 para Ada está bloqueado](setup/README.md). Las pruebas de vídeo requieren un entorno de desarrollo con bibliotecas de confianza. Ningún modelo ni biblioteca de NVIDIA se incluye en este repositorio.
-2. Compila con Rust estable en Windows x64 mediante `cargo build --release --locked`. En PowerShell, desde el repositorio, ejecuta `./target/release/booki-pulse.exe --check`. Comprueba los archivos y la presencia de dispositivos sin abrir los sensores ni cargar modelos. Una detección positiva no garantiza que el controlador sea compatible.
-3. Prueba cada motor por separado. Cada proceso sale tras la prueba para liberar sus recursos.
+El programa solo publica resultados procesados al compartir. Si el filtro falla, termina la salida afectada. Si deja de recibir imágenes recientes, retira la vista y detiene la emisión. Las demás aplicaciones que lean ese canal pueden recibir la misma señal. El recorte puede mostrar partes del fondo. Comprueba la imagen antes de compartir y evita elegir los dispositivos físicos en la aplicación receptora.
 
-| Comando del ejecutable | Qué prueba |
-| --- | --- |
-| `--probe mic` | Supresión de ruido de NVIDIA a 48 kHz con impulsos de prueba |
-| `--probe green` | Segmentación en GPU y composición sobre verde en Rust a 720p |
-| `--probe blur` | Segmentación y desenfoque de fondo en GPU a 720p |
+## Recursos y privacidad
 
-La salida muestra memoria privada y conjunto de trabajo del proceso en KiB antes y después de cargar el modelo y tras procesar la señal. No son medidas de VRAM ni una comparación de calidad con Broadcast. Los códigos de fallo omiten rutas y nombres de dispositivos. No hay grabación, telemetría ni instalación de controladores.
+- **Fondo ligero** usa [Selfie Segmentation](https://github.com/royshil/obs-backgroundremoval/tree/132e15f147504f1a07b632806c1073e368065fb6/data/models) de unos 437 KiB. **Más detalle** usa [MODNet](https://huggingface.co/Xenova/modnet) de unos 25 MiB. Cada modelo se descarga bajo demanda desde su origen y se comprueba por tamaño y SHA-256. Solo los modelos se guardan en `%LOCALAPPDATA%\Booki\Pulse\models\v1`.
+- **GPU automática** pide a Windows ML una GPU DirectX para la segmentación. Se comprueba el adaptador y se intenta CPU si falla. La insignia muestra la ruta seleccionada y los fotogramas procesados por segundo. La composición del fondo se ejecuta en CPU. Se solicita vídeo de hasta 1280 × 720 a un máximo de 30 fps y se conserva el último resultado disponible.
+- **Ligera** usa [RNNoise en Rust](https://github.com/jneem/nnnoiseless). **Equilibrada** e **Intensa** usan [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) con atenuación limitada a 9 dB o estándar. Los perfiles locales funcionan en CPU a 48 kHz. La versión completa incluye sus pesos. NVIDIA Audio Effects es una alternativa opcional si está instalado.
+- Pulse procesa las muestras en memoria. No graba a disco ni envía imágenes, audio o nombres de dispositivo al descargar modelos. El servidor que entrega un modelo recibe una solicitud HTTPS normal. La versión de prueba no modifica proyectos ni grabaciones de Pulso o Estudio. El código anterior se conserva en [legacy](legacy/README.md).
 
-## Alcance y compatibilidad
+## Compilar en Windows
 
-Solo se compila Pulse. El grabador y Estudio se conservan en [legacy](legacy/README.md) como referencia de la alfa anterior. No se importan perfiles ni se limpian proyectos, grabaciones o cachés previos. El protocolo `booki-pulse 2` es independiente del grabador y no acepta sus comandos.
+Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `cargo build --locked --release --features quality` y abre `target/release/booki-pulse.exe`. Con `--features live` el panel solo incluye el filtro local ligero. Sin características opcionales se obtiene el diagnóstico de consola.
 
-Para que otras aplicaciones puedan recibir los efectos hacen falta una [fuente Media Foundation de cámara virtual](https://learn.microsoft.com/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) y una ruta de audio virtual compatible con Windows. No cambies el dispositivo predeterminado ni desactives la verificación de controladores para esta prueba.
+La [prueba de integración](.github/workflows/live.yml) ejecuta los tres filtros con señales sintéticas, verifica ambos modelos con el retrato público de Grace Hopper y captura el panel Direct2D real con niveles de ejemplo. No instala dispositivos ni abre sensores. Las [mediciones de laboratorio](lab/README.md) no representan el consumo de una videollamada completa.
 
-## Referencias
+### Diagnóstico opcional para desarrolladores
 
-- [NVIDIA Audio Effects](https://docs.nvidia.com/deeplearning/maxine/audio-effects-sdk/index.html)
-- [NVIDIA Video Effects](https://docs.nvidia.com/deeplearning/maxine/vfx-sdk-programming-guide/index.html)
-- [NvCVImage](https://docs.nvidia.com/deeplearning/maxine/nvcvimage-api-guide/index.html)
-- [Licencia del SDK de NVIDIA Maxine](https://developer.nvidia.com/maxine-sdk-license)
-
-Antes de distribuir hay que verificar las condiciones y la atribución de las versiones instaladas. NVIDIA Broadcast y los SDK son productos de NVIDIA. Pulse es un proyecto independiente.
-
-## Dispositivos de Windows
-
-El diagnóstico `--check` muestra si encuentra el archivo del puente oficial de Broadcast en la ruta habitual (`BROADCAST_BRIDGE_FILE`) y una entrada de audio activa con el nombre de Broadcast (`BROADCAST_MIC`). Son indicios independientes. No se ejecuta el puente, no se conecta al servidor ni se consulta la configuración de Broadcast. Un 1 no garantiza que el efecto esté activo. `MIC` solo indica que hay un dispositivo de captura predeterminado. `AUDIO_UNKNOWN` indica que falló la consulta.
-
-- [Broadcast 2.2](https://www.nvidia.com/en-us/geforce/guides/broadcast-app-setup-guide/) ofrece control local por MCP con la aplicación en ejecución. NVIDIA documenta ajustes de efectos y selección de dispositivos. No documenta una entrada para entregar al micrófono virtual muestras arbitrarias procesadas por Pulse. El control remoto tampoco garantiza silencio si Broadcast pierde el efecto.
-- El motor independiente usa los SDK de NVIDIA directamente. Para un dispositivo de captura de audio disponible en todo Windows se necesita una ruta de audio instalada. Un [controlador nuevo de modo kernel](https://learn.microsoft.com/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-) necesita firma para distribuirse en Windows 11. No se extraen controladores de Broadcast.
-- El objetivo de privacidad para las salidas propias es silenciar u ocultar el canal afectado cuando el motor falle. Solo podrá volver a emitir al recibir datos procesados válidos. El diagnóstico todavía no implementa una cámara virtual ni la reconexión automática.
-
-### Experimento opcional de desarrollo
-
-La transmisión queda fuera de la compilación por defecto. La vista previa de Booki usa la característica opcional `vb-cable`. El comando `--local-inputs` muestra nombres de dispositivos en este equipo. No compartas ese listado. Solo si ya dispones de [VB-CABLE](https://vb-audio.com/Cable/) y Audio Effects, puedes compilar desde el código con `cargo run --locked --release --features vb-cable -- --live-mic`. No instala ni distribuye controladores. Revisa la entrada que muestra la consola local. Solo tras escribir `PULSE` se abre ese dispositivo y se dirige la voz procesada a CABLE Input. Cualquier aplicación que escuche CABLE Output podrá recibirla. Pulsa Intro para terminar. Si se produce un error, la prueba termina sin enviar voz sin filtrar. El experimento requiere el dispositivo estándar o un alias reconocido, no se reconecta automáticamente y aún requiere validación en una RTX física.
+El diagnóstico de consola admite `--check` y `--audio-plan`. La compilación con panel incluye `--probe-local` para probar el motor local con una señal artificial. No compartas la salida de `--local-inputs`, contiene los nombres de tus dispositivos. Las pruebas `--probe mic`, `--probe green` y `--probe blur` solo comprueban los SDK opcionales de NVIDIA. Un SDK ausente no bloquea los efectos locales.
 
 ### Preparación del micrófono en Windows 11 x64
 
-El motor NVIDIA Audio Effects funciona por separado de la aplicación Broadcast. Para entregar su salida a otras aplicaciones estamos evaluando **VB-CABLE estándar**, de [VB-Audio](https://www.vb-cable.com/). VB-CABLE es donationware. Se agradecen todas las contribuciones y se puede [donar o adquirir una licencia](https://vb-audio.com/Services/licensing.htm). La cámara no necesita este controlador de audio.
+Para enviar la voz a otras aplicaciones se admite **VB-CABLE estándar**, de [VB-Audio](https://www.vb-cable.com/). VB-CABLE es donationware. Se agradecen todas las contribuciones y se puede [donar o adquirir una licencia](https://vb-audio.com/Services/licensing.htm). La cámara no necesita este controlador de audio.
 
 El [manual de VB-CABLE, página 6](https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf) y el INF de Pack 46 describen tres dispositivos para un cable. El programa receptor debe elegir **CABLE Output** como micrófono. Pulse envía audio a **CABLE Input** y no utiliza **CABLE In 16 Ch**. VB-CABLE es compartido. Otra aplicación también podría enviar sonido al cable. No ofrece una entrada exclusiva. El nombre de Windows se puede personalizar desde las opciones avanzadas. Windows puede elegir el cable como predeterminado al instalarlo. El fabricante requiere reiniciar después de instalar o desinstalar.
 
@@ -64,7 +49,7 @@ El comando de solo lectura `--audio-plan` consulta las instancias de audio, incl
 
 | Estado | Decisión |
 | --- | --- |
-| ABSENT | No se detecta el adaptador. Comprobar Audio Effects antes de ofrecer la instalación opcional. |
+| ABSENT | No se detecta el adaptador. Booki ofrece la instalación opcional y comprueba el filtro local antes de descargar. |
 | READY | Un cable y sus dos extremos activos. Reutilizar antes de considerar otra instalación. |
 | REVIEW | Hay una instalación incompleta, duplicada o con nombres cambiados. No reinstalar ni enviar audio. |
 | DEFAULT | El cable está predeterminado para algún uso de Windows. Revisar las rutas antes de transmitir. |

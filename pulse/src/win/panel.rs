@@ -354,6 +354,8 @@ impl Panel {
         if self.cam.is_some() || self.mic.is_some() {
             return;
         }
+        self.cam_note = "Cámara apagada".into();
+        self.mic_note = "Micrófono apagado".into();
         self.devices = if self.fixture {
             Sources {
                 cameras: vec![("Imagen pública de prueba".into(), String::new())],
@@ -416,11 +418,18 @@ impl Panel {
                 "Configurar audio"
             },
         );
+        if d.cameras.is_empty() {
+            self.cam_note = "Conecta una cámara y actualiza la lista".into();
+        }
+        if d.mics.is_empty() {
+            self.mic_note = "Conecta un micrófono y actualiza la lista.".into();
+        }
         enable(hwnd, &[VIDEO], !d.cameras.is_empty());
         enable(hwnd, &[AUDIO], !d.mics.is_empty());
     }
     unsafe fn end_share(&mut self) {
         self.obs = None;
+        InvalidateRect(self.hwnd, null(), 0);
         mark(self.hwnd, SHARE, false);
         caption(self.hwnd, SHARE, "Compartir · OBS Virtual Camera");
     }
@@ -451,6 +460,17 @@ impl Panel {
             MessageBoxW(self.hwnd,wide("No se pudo iniciar la salida. Comprueba que OBS Virtual Camera esté instalada y no se esté emitiendo desde otra aplicación.").as_ptr(),wide("Pulse").as_ptr(),MB_ICONINFORMATION);
         }
     }
+    unsafe fn active_controls(&self, camera: bool) {
+        let (items, id, title) = if camera {
+            (&CAM_CONTROLS, VIDEO, "Apagar cámara")
+        } else {
+            (&MIC_CONTROLS, AUDIO, "Detener micrófono")
+        };
+        enable(self.hwnd, items, false);
+        enable(self.hwnd, &[REFRESH], false);
+        mark(self.hwnd, id, true);
+        caption(self.hwnd, id, title);
+    }
     unsafe fn toggle_camera(&mut self) {
         if let Some(job) = &self.cam {
             job.cancel();
@@ -472,11 +492,8 @@ impl Panel {
         };
         let picture = self.frame.clone();
         self.cam_note = "Preparando el modelo y la cámara…".into();
-        enable(hwnd, &CAM_CONTROLS, false);
-        enable(hwnd, &[REFRESH], false);
+        self.active_controls(true);
         SetTimer(hwnd, 1, 33, None);
-        mark(hwnd, VIDEO, true);
-        caption(hwnd, VIDEO, "Apagar cámara");
         self.cam = Some(Job::new(move |stop| {
             let mut frames = 0;
             let mut start = Instant::now();
@@ -543,12 +560,12 @@ impl Panel {
             profile,
             sink,
         };
-        enable(hwnd, &MIC_CONTROLS, false);
-        enable(hwnd, &[REFRESH], false);
+        self.active_controls(false);
         SetTimer(hwnd, 1, 33, None);
-        mark(hwnd, AUDIO, true);
-        caption(hwnd, AUDIO, "Detener micrófono");
         self.mic_note = note.into();
+        for meter in self.meters.iter() {
+            meter.store(0, Ordering::Relaxed);
+        }
         let meters = self.meters.clone();
         self.mic = Some(Job::new(move |stop| {
             direct::run(
@@ -796,14 +813,8 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                 if let Ok(ui) = u.try_borrow()
                     && let Some(p) = ui.as_ref()
                 {
-                    let mem = CreateCompatibleDC(dc);
-                    let bitmap = CreateCompatibleBitmap(dc, WIDTH, HEIGHT);
-                    let prev = SelectObject(mem, bitmap);
-                    p.draw(mem);
-                    BitBlt(dc, 0, 0, WIDTH, HEIGHT, mem, 0, 0, SRCCOPY);
-                    SelectObject(mem, prev);
-                    DeleteObject(bitmap);
-                    DeleteDC(mem);
+                    // Direct2D buffers the bound DC until EndDraw.
+                    p.draw(dc);
                 }
             });
             EndPaint(hwnd, &ps);
@@ -830,7 +841,7 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
 }
 
 #[cfg(test)]
-unsafe fn screenshot(hwnd: HWND) -> Result<()> {
+unsafe fn screenshot(hwnd: HWND, name: &str) -> Result<()> {
     let dc = GetDC(hwnd);
     let mem = CreateCompatibleDC(dc);
     let info = BITMAPINFO {
@@ -855,7 +866,15 @@ unsafe fn screenshot(hwnd: HWND) -> Result<()> {
     for &(id, x, y, w, h, _) in BUTTONS {
         let item = control(hwnd, id);
         if IsWindowVisible(item) != 0 {
-            paint_item(mem, rect(x, y, w, h), item, id, 0);
+            let disabled =
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(item) == 0;
+            paint_item(
+                mem,
+                rect(x, y, w, h),
+                item,
+                id,
+                if disabled { ODS_DISABLED } else { 0 },
+            );
         }
     }
     GdiFlush();
@@ -865,7 +884,7 @@ unsafe fn screenshot(hwnd: HWND) -> Result<()> {
         p[3] = 255;
     }
     let result = image::save_buffer(
-        "pulse-live.png",
+        name,
         pixels,
         WIDTH as u32,
         HEIGHT as u32,
@@ -889,7 +908,16 @@ pub fn open(fixture: bool) -> Result<()> {
         let instance = GetModuleHandleW(null());
         // The native 48 px DIB from the same multi-size capybara icon as the dock.
         let brand = include_bytes!("../../../legacy/assets/brand/Pulso.ico");
-        let mark = &brand[7950..17590];
+        let entry = brand[6..]
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .take(brand[4] as usize)
+            .find(|entry| entry[0] == 48 && entry[1] == 48)
+            .ok_or(Issue::Format)?;
+        let start = u32::from_le_bytes(entry[12..16].try_into().unwrap()) as usize;
+        let len = u32::from_le_bytes(entry[8..12].try_into().unwrap()) as usize;
+        let mark = brand.get(start..start + len).ok_or(Issue::Format)?;
         let logo =
             CreateIconFromResourceEx(mark.as_ptr(), mark.len() as u32, 1, 0x30000, 48, 48, 0);
         let class = WNDCLASSW {
@@ -932,7 +960,15 @@ pub fn open(fixture: bool) -> Result<()> {
         );
         let panel = Panel::new(hwnd, fixture);
         #[cfg(test)]
-        let mut panel = panel;
+        let mut panel = if fixture {
+            UI.with(|u| *u.borrow_mut() = Some(panel));
+            ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            UpdateWindow(hwnd);
+            screenshot(hwnd, "pulse-idle.png")?;
+            UI.with(|u| u.borrow_mut().take().unwrap())
+        } else {
+            panel
+        };
         #[cfg(test)]
         if fixture {
             use sha2::{Digest, Sha256};
@@ -967,6 +1003,16 @@ pub fn open(fixture: bool) -> Result<()> {
                     }
                 }
             }
+            // Avoid opening any devices. Exercise the same active controls as a real session.
+            let sample = || Job {
+                stop: Arc::new(AtomicBool::new(false)),
+                task: None,
+            };
+            panel.cam = Some(sample());
+            panel.mic = Some(sample());
+            panel.active_controls(true);
+            panel.active_controls(false);
+            panel.mic_note = "Privado · Solo medidores".into();
             panel.levels = [8000, 2700];
         }
         UI.with(|u| *u.borrow_mut() = Some(panel));
@@ -978,7 +1024,7 @@ pub fn open(fixture: bool) -> Result<()> {
                 for id in [CAM, QUALITY, GPU, MIC, ENGINE, DEST] {
                     assert_eq!(index(hwnd, id), 0);
                 }
-                screenshot(hwnd)?;
+                screenshot(hwnd, "pulse-live.png")?;
             }
             DestroyWindow(hwnd);
         } else {

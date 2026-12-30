@@ -49,7 +49,7 @@ En el ensayo en Linux, el nivel de la frase con ruido entre los segundos 2 y 6 e
 | DeepFilterNet3 con atenuación limitada a 9 dB | 0,280 ms | −20,6 dBFS | −48,7 dBFS |
 | DeepFilterNet3 estándar | 0,276 ms | −24,8 dBFS | En el suelo de medición |
 
-En el intervalo inicial RNNoise dejó −42,8 dBFS de ruido. La diferencia respecto al final hace importante probar los primeros segundos de una llamada. La prueba compensa el desfase de salida en los archivos de comparación, con 10 ms en RNNoise y 30 ms en DeepFilterNet3. Los motores permanecen en el laboratorio hasta probar el resultado con voz real y dispositivos de Windows.
+En el intervalo inicial RNNoise dejó −42,8 dBFS de ruido. La diferencia respecto al final hace importante probar los primeros segundos de una llamada. La prueba compensa el desfase de salida en los archivos de comparación, con 10 ms en RNNoise y 30 ms en DeepFilterNet3. Los tres perfiles también están en la compilación de Pulse con `--features quality`. La calidad en llamadas requiere pruebas con voz real y dispositivos de Windows.
 
 ## Compatibilidad y referencias
 
