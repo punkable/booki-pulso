@@ -1,8 +1,10 @@
 name: Verify VB-CABLE without installing it
 on:
+  # Explicit request only. Until this file is on the default branch,
+  # set .github/verify/driver to the revision being tested in a separate commit.
   push:
     branches: [feature/pulse-rtx]
-    paths: [tests/driver.ps1, .github/workflows/driver.yml, setup/**]
+    paths: [".github/verify/driver"]
   workflow_dispatch:
 permissions:
   contents: read

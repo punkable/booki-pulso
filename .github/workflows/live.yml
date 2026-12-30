@@ -1,8 +1,10 @@
 name: Pulse live x64
 on:
+  # Explicit request only. Until this file is on the default branch,
+  # set .github/verify/pulse to the revision being tested in a separate commit.
   push:
     branches: [feature/pulse-rtx]
-    paths: ["pulse/**", "Cargo.*", ".github/workflows/live.yml"]
+    paths: [".github/verify/pulse"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +13,10 @@ env:
   CARGO_PROFILE_RELEASE_OPT_LEVEL: "2"
   CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "64"
 jobs:
+  checks:
+    uses: ./.github/workflows/pulse.yml
   native:
+    needs: checks
     runs-on: windows-2025
     timeout-minutes: 32
     steps:

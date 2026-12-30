@@ -1,8 +1,10 @@
 name: Pulse local portrait test on Windows
 on:
+  # Explicit request only. Until this file is on the default branch,
+  # set .github/verify/camera to the revision being tested in a separate commit.
   push:
     branches: [feature/pulse-rtx]
-    paths: [lab/camera/**, .github/workflows/camera.yml]
+    paths: [".github/verify/camera"]
   workflow_dispatch:
 permissions:
   contents: read

@@ -1,8 +1,9 @@
 name: Pulse CPU and Windows checks
 on:
+  workflow_call:
   workflow_dispatch:
   push:
-    branches: [feature/pulse-rtx, main]
+    branches: [main]
     paths-ignore: ["legacy/**", "**/*.md"]
 permissions:
   contents: read

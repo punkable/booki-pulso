@@ -1,8 +1,10 @@
 name: NVIDIA RTX 40 package checks
 on:
+  # Explicit request only. Until this file is on the default branch,
+  # set .github/verify/nvidia to the revision being tested in a separate commit.
   push:
     branches: [feature/pulse-rtx]
-    paths: [setup/rtx40.json, .github/workflows/nvidia.yml]
+    paths: [".github/verify/nvidia"]
   workflow_dispatch:
 permissions:
   contents: read
