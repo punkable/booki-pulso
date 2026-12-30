@@ -1,7 +1,7 @@
 //! Query the MEDIA setup class, including disabled and non-present devices.
 //! No registry changes, device installation or exposure of device identifiers.
 use super::*;
-use booki_pulse::cable::Inventory;
+use booki_pulse::cable::{Inventory, Pin, Route, properties_uri};
 use wasapi::{DeviceEnumerator, Direction, Role};
 use windows_sys::Win32::{
     Devices::DeviceAndDriverInstallation::*,
@@ -87,10 +87,7 @@ pub(super) fn read(devices: &DeviceEnumerator) -> Result<Inventory> {
                 .get_device_at_index(i)
                 .map_err(|_| Issue::Device)?;
             if adapter(&endpoint)? {
-                report.endpoint(
-                    render,
-                    &endpoint.get_friendlyname().map_err(|_| Issue::Device)?,
-                );
+                report.endpoint(pin(&endpoint, render));
             }
         }
         if report.instances > 0 {
@@ -103,4 +100,74 @@ pub(super) fn read(devices: &DeviceEnumerator) -> Result<Inventory> {
         }
     }
     Ok(report)
+}
+
+pub(super) fn pin(device: &wasapi::Device, render: bool) -> Option<Pin> {
+    if !adapter(device).ok()? {
+        return None;
+    }
+    Pin::identify(
+        render,
+        &device.get_description().unwrap_or_default(),
+        &device.get_friendlyname().ok()?,
+    )
+}
+
+pub fn settings(mode: &str) -> Result<()> {
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+    let target = match mode {
+        "mic" => Some(Pin::Mic),
+        "send" => Some(Pin::Send),
+        "extra" => Some(Pin::Extra),
+        "list" => None,
+        _ => return Err(Issue::Usage),
+    };
+    windows_core::init_mta().map_err(|_| Issue::Device)?;
+    let mut uri = "ms-settings:sound-devices".to_owned();
+    if let Some(target) = target {
+        let devices = DeviceEnumerator::new().map_err(|_| Issue::Device)?;
+        let report = read(&devices)?;
+        if report.route() != Route::Ready {
+            return Err(Issue::Device);
+        }
+        let render = target != Pin::Mic;
+        let endpoints = devices
+            .get_device_collection(if render {
+                Direction::Render
+            } else {
+                Direction::Capture
+            })
+            .map_err(|_| Issue::Device)?;
+        let mut found = None;
+        for i in 0..endpoints.get_nbr_devices().map_err(|_| Issue::Device)? {
+            let endpoint = endpoints
+                .get_device_at_index(i)
+                .map_err(|_| Issue::Device)?;
+            if pin(&endpoint, render) == Some(target) {
+                if found.is_some() {
+                    return Err(Issue::Device);
+                }
+                found = Some(endpoint.get_id().map_err(|_| Issue::Device)?);
+            }
+        }
+        if let Some(specific) = properties_uri(&found.ok_or(Issue::Device)?) {
+            uri = specific;
+        }
+    }
+    let uri: Vec<_> = uri.encode_utf16().chain(Some(0)).collect();
+    let code = unsafe {
+        ShellExecuteW(
+            null_mut(),
+            std::ptr::null(),
+            uri.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    if code as isize <= 32 {
+        return Err(Issue::Device);
+    }
+    println!("OPENED");
+    Ok(())
 }

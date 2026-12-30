@@ -27,3 +27,5 @@ if lines[0] == "CABLE_ROUTE ABSENT":
 assert lines[-1] == "AFX MISSING"
 assert invoke("--audio-plan", "--install") == (1,["ERROR USAGE"])
 print(lines[0])
+assert invoke("--cable-settings", "not-an-endpoint") == (1, ["ERROR USAGE"])
+assert invoke("--cable-settings", "extra") == (1, ["ERROR DEVICE"])

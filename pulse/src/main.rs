@@ -11,6 +11,9 @@ fn app() -> Result<()> {
         [arg] if arg == "--live-mic" => win::live_mic()?,
         #[cfg(windows)]
         [arg] if arg == "--audio-plan" => win::plan(),
+        #[cfg(windows)]
+        [arg, mode] if arg == "--cable-settings" => win::settings(mode)?,
+
         [arg] if arg == "--check" => {
             #[cfg(windows)]
             win::check();

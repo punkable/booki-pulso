@@ -43,17 +43,70 @@ impl Inventory {
             _ => Route::Review,
         }
     }
-    pub fn endpoint(&mut self, render: bool, name: &str) {
-        if render && name.eq_ignore_ascii_case("CABLE Input (VB-Audio Virtual Cable)") {
-            self.render += 1;
-        } else if render && name.eq_ignore_ascii_case("CABLE In 16 Ch (VB-Audio Virtual Cable)") {
-            self.extra += 1;
-        } else if !render && name.eq_ignore_ascii_case("CABLE Output (VB-Audio Virtual Cable)") {
-            self.capture += 1;
-        } else {
-            self.other = true;
+    pub fn endpoint(&mut self, pin: Option<Pin>) {
+        match pin {
+            Some(Pin::Send) => self.render += 1,
+            Some(Pin::Mic) => self.capture += 1,
+            Some(Pin::Extra) => self.extra += 1,
+            None => self.other = true,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pin {
+    Send,
+    Mic,
+    Extra,
+}
+impl Pin {
+    // The caller first verifies the underlying adapter. Prefer the device
+    // description when Windows keeps it after a friendly-name change.
+    pub fn identify(render: bool, description: &str, name: &str) -> Option<Self> {
+        let classify = |s: &str| {
+            let s = s.trim();
+            if !render
+                && ["CABLE Output", "Pulse"]
+                    .iter()
+                    .any(|v| s.eq_ignore_ascii_case(v))
+            {
+                Some(Self::Mic)
+            } else if render
+                && ["CABLE Input", "Pulse Link"]
+                    .iter()
+                    .any(|v| s.eq_ignore_ascii_case(v))
+            {
+                Some(Self::Send)
+            } else if render && s.eq_ignore_ascii_case("CABLE In 16 Ch") {
+                Some(Self::Extra)
+            } else {
+                None
+            }
+        };
+        let original = classify(description);
+        let label = classify(
+            name.strip_suffix(" (VB-Audio Virtual Cable)")
+                .unwrap_or(name),
+        );
+        match (original, label) {
+            (Some(a), Some(b)) if a != b => None,
+            _ => original.or(label),
+        }
+    }
+}
+
+pub fn properties_uri(id: &str) -> Option<String> {
+    // The opaque value comes only from IMMDevice::GetId, never from CLI input.
+    // Fall back to the sound list if Windows changes its identifier format.
+    if id.is_empty()
+        || id.len() > 160
+        || !id
+            .bytes()
+            .all(|c| c.is_ascii_hexdigit() || b"{}.-".contains(&c))
+    {
+        return None;
+    }
+    Some(format!("ms-settings:sound-properties?endpointId={id}"))
 }
 
 #[cfg(test)]
@@ -65,10 +118,22 @@ mod tests {
             instances: 1,
             ..Default::default()
         };
-        state.endpoint(true, "CABLE Input (VB-Audio Virtual Cable)");
-        state.endpoint(false, "CABLE Output (VB-Audio Virtual Cable)");
+        state.endpoint(Pin::identify(
+            true,
+            "",
+            "CABLE Input (VB-Audio Virtual Cable)",
+        ));
+        state.endpoint(Pin::identify(
+            false,
+            "",
+            "CABLE Output (VB-Audio Virtual Cable)",
+        ));
         assert_eq!(state.route(), Route::Ready);
-        state.endpoint(true, "CABLE In 16 Ch (VB-Audio Virtual Cable)");
+        state.endpoint(Pin::identify(
+            true,
+            "",
+            "CABLE In 16 Ch (VB-Audio Virtual Cable)",
+        ));
         assert_eq!(state.route(), Route::Ready);
         state.default = true;
         assert_eq!(state.route(), Route::Default);
@@ -87,10 +152,33 @@ mod tests {
         state.capture = 1;
         assert_eq!(state.route(), Route::Review);
         state.instances = 1;
-        state.endpoint(true, "CABLE Input (VB-Audio Virtual Cable)");
+        state.endpoint(Pin::identify(
+            true,
+            "",
+            "CABLE Input (VB-Audio Virtual Cable)",
+        ));
         assert_eq!(state.route(), Route::Review);
         let mut state = Inventory::default();
-        state.endpoint(true, "Renamed");
+        state.endpoint(Pin::identify(true, "", "Renamed"));
         assert_eq!(state.route(), Route::Review);
+    }
+}
+
+#[test]
+fn aliases_respect_direction_and_conflicting_labels_are_refused() {
+    assert_eq!(
+        Pin::identify(false, "", "Pulse (VB-Audio Virtual Cable)"),
+        Some(Pin::Mic)
+    );
+    assert_eq!(
+        Pin::identify(true, "CABLE Input", "Pulse Link"),
+        Some(Pin::Send)
+    );
+    assert_eq!(Pin::identify(true, "CABLE In 16 Ch", "Pulse Link"), None);
+    assert_eq!(Pin::identify(true, "", "Pulse"), None);
+    assert_eq!(Pin::identify(false, "", "Pulse Link"), None);
+    assert!(properties_uri("{0.0.0.00000000}.{00000000-0000-0000-0000-000000000000}").is_some());
+    for id in ["", "&extra", "file:///abc", "%20", "?abc", "one two"] {
+        assert!(properties_uri(id).is_none());
     }
 }

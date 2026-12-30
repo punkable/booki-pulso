@@ -128,10 +128,7 @@ fn is_broadcast(d: &wasapi::Device) -> bool {
         .any(|s| s.to_ascii_lowercase().contains("nvidia broadcast"))
 }
 fn cable_input(d: &wasapi::Device) -> bool {
-    d.get_interface_friendlyname()
-        .is_ok_and(|s| s.eq_ignore_ascii_case("VB-Audio Virtual Cable"))
-        && d.get_friendlyname()
-            .is_ok_and(|s| s.eq_ignore_ascii_case("CABLE Input (VB-Audio Virtual Cable)"))
+    super::inventory::pin(d, true) == Some(booki_pulse::cable::Pin::Send)
 }
 
 #[cfg(feature = "vb-cable")]

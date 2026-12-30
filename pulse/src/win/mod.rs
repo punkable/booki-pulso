@@ -180,6 +180,7 @@ fn usage(stage: &str) {
 }
 mod audio;
 mod inventory;
+pub use inventory::settings;
 pub fn plan() {
     let report = windows_core::init_mta()
         .ok()
