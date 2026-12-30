@@ -179,6 +179,31 @@ fn usage(stage: &str) {
     }
 }
 mod audio;
+mod inventory;
+pub fn plan() {
+    let report = windows_core::init_mta()
+        .ok()
+        .and_then(|_| wasapi::DeviceEnumerator::new().ok())
+        .and_then(|devices| inventory::read(&devices).ok());
+    let status = report.map_or("UNKNOWN", |r| r.route().code());
+    println!("CABLE_ROUTE {status}");
+    if let Some(r) = report {
+        println!(
+            "ADAPTERS {} PLAYBACK {} RECORDING {}",
+            r.instances,
+            r.render + r.extra,
+            r.capture
+        );
+    }
+    println!(
+        "AFX {}",
+        if root(Effect::Mic).is_ok() {
+            "PRESENT"
+        } else {
+            "MISSING"
+        }
+    );
+}
 mod video;
 pub fn probe(fx: Effect) -> Result<()> {
     usage("COLD");

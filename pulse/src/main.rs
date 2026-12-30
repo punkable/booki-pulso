@@ -9,6 +9,8 @@ fn app() -> Result<()> {
         }
         #[cfg(all(windows, feature = "vb-cable"))]
         [arg] if arg == "--live-mic" => win::live_mic()?,
+        #[cfg(windows)]
+        [arg] if arg == "--audio-plan" => win::plan(),
         [arg] if arg == "--check" => {
             #[cfg(windows)]
             win::check();

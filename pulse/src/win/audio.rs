@@ -160,6 +160,9 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
     use std::{io, sync::mpsc, thread};
     use wasapi::{SampleType, StreamMode, WaveFormat};
     let devices = DeviceEnumerator::new()?;
+    if super::inventory::read(&devices)?.route() != booki_pulse::cable::Route::Ready {
+        return Err(Issue::Device.into());
+    }
     let mic = devices.get_default_device(Direction::Capture)?;
     if is_broadcast(&mic)
         || mic
@@ -202,6 +205,9 @@ fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
     }
     let mut voice = Voice::new(dir)?;
     let mut blocks = booki_pulse::Blocks::new(voice.size)?;
+    if super::inventory::read(&devices)?.route() != booki_pulse::cable::Route::Ready {
+        return Err(Issue::Device.into());
+    }
     let mut capture = mic.get_iaudioclient()?;
     let mut render = cable.get_iaudioclient()?;
     let mono = WaveFormat::new(32, 32, SampleType::Float, 48000, 1, None);

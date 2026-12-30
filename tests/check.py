@@ -20,3 +20,10 @@ for fx in ("mic", "blur", "green"):
     status, lines = invoke("--probe", fx)
     assert status == 1 and lines[-1] == "ERROR MISSING"
 print("Protocol and missing engines verified without using camera or mic.")
+status, lines = invoke("--audio-plan")
+assert status == 0 and lines[0] in ("CABLE_ROUTE ABSENT", "CABLE_ROUTE UNKNOWN")
+if lines[0] == "CABLE_ROUTE ABSENT":
+    assert lines[1] == "ADAPTERS 0 PLAYBACK 0 RECORDING 0"
+assert lines[-1] == "AFX MISSING"
+assert invoke("--audio-plan", "--install") == (1,["ERROR USAGE"])
+print(lines[0])

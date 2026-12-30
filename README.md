@@ -42,3 +42,21 @@ El diagnóstico `--check` muestra si encuentra el archivo del puente oficial de 
 ### Experimento opcional de desarrollo
 
 La prueba de audio real queda fuera del binario normal y de Booki. Solo si ya dispones de [VB-CABLE](https://vb-audio.com/Cable/) y Audio Effects, puedes compilar desde el código con `cargo run --locked --release --features vb-cable -- --live-mic`. No instala ni distribuye controladores. Revisa la entrada que muestra la consola local. Solo tras escribir `PULSE` se abre ese dispositivo y se dirige la voz procesada a CABLE Input. Cualquier aplicación que escuche CABLE Output podrá recibirla. Pulsa Intro para terminar. Si se produce un error, la prueba termina sin enviar voz sin filtrar. El experimento requiere el nombre estándar de VB-CABLE, no se reconecta automáticamente y aún requiere validación en una RTX física.
+
+### Preparación del micrófono en Windows 11 x64
+
+El motor NVIDIA Audio Effects funciona por separado de la aplicación Broadcast. Para entregar su salida a otras aplicaciones estamos evaluando **VB-CABLE estándar**, de [VB-Audio](https://www.vb-cable.com/). VB-CABLE es donationware. Se agradecen todas las contribuciones y se puede [donar o adquirir una licencia](https://vb-audio.com/Services/licensing.htm). La cámara no necesita este controlador de audio.
+
+El [manual de VB-CABLE, página 6](https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf) y el INF de Pack 46 describen tres dispositivos para un cable. El programa receptor debe elegir **CABLE Output** como micrófono. Pulse envía audio a **CABLE Input** y no utiliza **CABLE In 16 Ch**. VB-CABLE es compartido. Otra aplicación también podría enviar sonido al cable. No ofrece una entrada exclusiva ni cambia de nombre a Pulse. Windows puede elegir el cable como predeterminado al instalarlo. El fabricante requiere reiniciar después de instalar o desinstalar.
+
+El comando de solo lectura `--audio-plan` consulta las instancias de audio, incluso las desconectadas o deshabilitadas, y los dispositivos de audio activos. Solo muestra estados y cantidades del cable estándar. No guarda identificadores ni abre el micrófono.
+
+| Estado | Decisión |
+| --- | --- |
+| ABSENT | No se detecta el adaptador. Comprobar Audio Effects antes de ofrecer la instalación opcional. |
+| READY | Un cable y sus dos extremos activos. Reutilizar antes de considerar otra instalación. |
+| REVIEW | Hay una instalación incompleta, duplicada o con nombres cambiados. No reinstalar ni enviar audio. |
+| DEFAULT | El cable está predeterminado para algún uso de Windows. Revisar las rutas antes de transmitir. |
+| UNKNOWN | La consulta falló. No inferir ausencia. |
+
+El flujo de [verificación en Windows](.github/workflows/driver.yml) descarga el [paquete original](https://vb-audio.com/Cable/), valida su SHA-256, las firmas de los ejecutables y el catálogo de Microsoft. Comprueba el SYS y el INF contra el catálogo con la política de controladores de Windows. No instala, no eleva permisos y no publica el paquete. La autorización de distribución silenciosa de VB-Audio exige conservar el paquete completo, la atribución y la opción de contribuir. En entornos profesionales aplican condiciones de licencia adicionales. No incluye Voicemeeter ni los cables A+B o C+D.
