@@ -424,14 +424,10 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         };
         txt("Pulse", 82., 27., 74., -26, INK);
         txt("por Booki", 159., 31., 103., 14, SUB);
-        let sharing =
-            p.share.is_some() || (p.mic.is_some() && index(p.hwnd, DEST) > p.devices.outputs.len());
+        let sharing = p.share.is_some() || (p.mic.is_some() && index(p.hwnd, DEST) == CALLS);
         let status = if p.fixture {
             "Prueba de interfaz"
-        } else if p.share.is_some()
-            && p.mic.is_some()
-            && index(p.hwnd, DEST) > p.devices.outputs.len()
-        {
+        } else if p.share.is_some() && p.mic.is_some() && index(p.hwnd, DEST) == CALLS {
             "Vídeo y voz"
         } else if p.share.is_some() {
             "Vídeo activo"
@@ -465,7 +461,12 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             b.icon(id, x + 36., 121., tint);
             txt(label, x + 64., 107., 145., -18, INK);
         }
-        let pic = p.frame.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let pic = p
+            .frame
+            .latest
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
         let fresh = !pic.pixels.is_empty()
             && (p.fixture || pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE));
         b.box4([44., 154., 536., 302.], 13., 0x161616);
@@ -565,8 +566,8 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         txt("Reducción de ruido", 636., 336., 306., -14, INK);
         txt("Destino de la voz", 636., 415., 312., -14, INK);
         let destination = index(p.hwnd, DEST);
-        let selected = format!("Elige «{}» en tu llamada.", p.receiver);
-        let setup = destination > p.devices.outputs.len() && !p.devices.cable;
+        let selected = format!("Micrófono en tu app → {}", p.receiver);
+        let setup = destination == CALLS && !p.devices.cable;
         let hint = if opening {
             "Abriendo el dispositivo y el filtro…"
         } else if setup {
@@ -580,7 +581,7 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             &p.mic_note
         } else if destination == 0 {
             "Solo verás los niveles. No se guarda audio."
-        } else if destination <= p.devices.outputs.len() {
+        } else if destination > CALLS {
             "Usa auriculares para evitar el eco."
         } else {
             &selected
@@ -592,7 +593,7 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                     "Espera a que se active el micrófono."
                 } else if destination == 0 && !p.fixture {
                     p.check_level.guidance(Instant::now())
-                } else if destination > p.devices.outputs.len() {
+                } else if destination == CALLS {
                     &selected
                 } else {
                     "Detén el micrófono para cambiar la salida."
@@ -603,12 +604,16 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                 12,
                 SUB,
             );
-        } else if !p.devices.cable {
+        } else {
             txt(
                 if setup {
-                    "La cámara funciona por separado."
+                    "Las pruebas privadas funcionan sin cable."
+                } else if destination == CALLS {
+                    "Mantén tus auriculares como salida habitual."
+                } else if destination == 0 {
+                    "Para usar tu voz en otra app, elige Enviar a llamadas."
                 } else {
-                    "Para oírte, elige tus auriculares arriba."
+                    "Solo tú oirás la prueba. Volumen reducido."
                 },
                 636.,
                 514.,

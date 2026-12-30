@@ -31,6 +31,7 @@ const QUALITY: i32 = 103;
 const GPU: i32 = 104;
 const MIC: i32 = 105;
 const ENGINE: i32 = 106;
+const CALLS: usize = 1;
 const DEST: i32 = 107;
 const VIDEO: i32 = 110;
 const AUDIO: i32 = 111;
@@ -69,6 +70,25 @@ impl Sources {
             extra: inventory.is_some_and(|i| i.extra == 1),
             route,
         }
+    }
+}
+pub(super) struct Frames {
+    pub(super) latest: Mutex<Picture>,
+    pub(super) changed: std::sync::Condvar,
+}
+impl Frames {
+    fn new() -> Self {
+        Self {
+            latest: Mutex::new(Picture::new()),
+            changed: std::sync::Condvar::new(),
+        }
+    }
+    fn swap(&self, back: &mut Picture) {
+        {
+            let mut slot = self.latest.lock().unwrap_or_else(|e| e.into_inner());
+            std::mem::swap(&mut *slot, back);
+        }
+        self.changed.notify_one();
     }
 }
 #[derive(Clone)]
@@ -133,7 +153,7 @@ impl Drop for Job {
 struct Panel {
     hwnd: HWND,
     devices: Sources,
-    frame: Arc<Mutex<Picture>>,
+    frame: Arc<Frames>,
     meters: Arc<[AtomicU32; 2]>,
     levels: [u32; 2],
     check_level: booki_pulse::voice::CheckLevel,
@@ -303,7 +323,7 @@ impl Panel {
                 extra: false,
                 route: None,
             },
-            frame: Arc::new(Mutex::new(Picture::new())),
+            frame: Arc::new(Frames::new()),
             meters: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             levels: [0, 0],
             check_level: Default::default(),
@@ -439,9 +459,9 @@ impl Panel {
         );
         if d.cable {
             self.receiver = inventory::receiver_label().unwrap_or_else(|| "CABLE Output".into());
-            outputs.push("Enviar a llamadas".into());
+            outputs.insert(CALLS, "Enviar a llamadas".into());
         } else {
-            outputs.push("Enviar a llamadas · Configurar…".into());
+            outputs.insert(CALLS, "Enviar a llamadas · Configurar…".into());
         }
         options(
             hwnd,
@@ -502,7 +522,7 @@ impl Panel {
         self.cam
             .as_ref()
             .is_some_and(|j| !j.stop.load(Ordering::Acquire))
-            && self.frame.lock().is_ok_and(|pic| {
+            && self.frame.latest.lock().is_ok_and(|pic| {
                 !pic.pixels.is_empty()
                     && pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE)
             })
@@ -615,7 +635,7 @@ impl Panel {
             self.end_share();
 
             self.cam_note = "Deteniendo…".into();
-            self.frame = Arc::new(Mutex::new(Picture::new()));
+            self.frame = Arc::new(Frames::new());
             return;
         }
         let hwnd = self.hwnd;
@@ -646,7 +666,7 @@ impl Panel {
                 |event| {
                     let Some((rgb, gpu, captured)) = event else {
                         back = Picture::new();
-                        *picture.lock().unwrap_or_else(|e| e.into_inner()) = Picture::new();
+                        picture.swap(&mut Picture::new());
                         start = Instant::now();
                         fps = 0;
                         frames = 0;
@@ -661,8 +681,7 @@ impl Panel {
                         frames = 0;
                     }
                     back.fps = fps;
-                    let mut slot = picture.lock().unwrap_or_else(|e| e.into_inner());
-                    std::mem::swap(&mut *slot, &mut back);
+                    picture.swap(&mut back);
                 },
             )
         }));
@@ -674,7 +693,7 @@ impl Panel {
             return;
         }
         let hwnd = self.hwnd;
-        if !self.devices.cable && index(hwnd, DEST) == self.devices.outputs.len() + 1 {
+        if !self.devices.cable && index(hwnd, DEST) == CALLS {
             if self.devices.route == Some(booki_pulse::cable::Route::Absent) {
                 voice_help(hwnd)
             } else {
@@ -697,7 +716,7 @@ impl Panel {
         let out = index(hwnd, DEST);
         let (sink, note) = if out == 0 {
             (direct::Sink::Meters, "Privado · Solo medidores")
-        } else if let Some((_, id)) = self.devices.outputs.get(out - 1) {
+        } else if let Some((_, id)) = out.checked_sub(2).and_then(|i| self.devices.outputs.get(i)) {
             if !confirm(
                 hwnd,
                 "Se oirá tu voz filtrada en la salida elegida. Usa auriculares para evitar acoples. ¿Iniciar la escucha?",
@@ -708,7 +727,7 @@ impl Panel {
                 direct::Sink::Listen(id.clone()),
                 "Escucha activa · Volumen reducido",
             )
-        } else if self.devices.cable && out == self.devices.outputs.len() + 1 {
+        } else if self.devices.cable && out == CALLS {
             if !confirm(
                 hwnd,
                 &format!(
@@ -776,7 +795,7 @@ impl Panel {
                 _ => "Micrófono apagado".into(),
             };
             if cam {
-                self.frame = Arc::new(Mutex::new(Picture::new()));
+                self.frame = Arc::new(Frames::new());
                 self.cam_note = msg;
                 mark(self.hwnd, VIDEO, false);
                 self.end_share();
@@ -824,7 +843,7 @@ impl Panel {
             }
         }
         if visible && self.cam.is_some() {
-            let latest = self.frame.lock().ok().and_then(|pic| {
+            let latest = self.frame.latest.lock().ok().and_then(|pic| {
                 (!pic.pixels.is_empty()
                     && pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE))
                 .then_some(pic.updated)
@@ -867,7 +886,7 @@ impl Panel {
                     AUDIO,
                     if i == 0 {
                         "Probar micrófono"
-                    } else if i <= self.devices.outputs.len() {
+                    } else if i > CALLS {
                         "Escuchar mi voz"
                     } else if !self.devices.cable {
                         if self.devices.route == Some(booki_pulse::cable::Route::Absent) {
@@ -1229,7 +1248,7 @@ pub fn open(fixture: bool) -> Result<()> {
                         return Err(Issue::Processing);
                     }
                     if !planar && blur.is_some() {
-                        panel.frame.lock().unwrap().update(result, false);
+                        panel.frame.latest.lock().unwrap().update(result, false);
                     }
                 }
             }

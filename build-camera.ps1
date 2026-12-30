@@ -1,6 +1,7 @@
 # Build a self-contained Windows x64 preview from the checked-out sources.
-param([switch]$Light)
-$features = if ($Light) { "live" } else { "quality" }
+param([switch]$Light, [switch]$Quality)
+if ($Light -and $Quality) { throw "Choose either -Light or -Quality" }
+$features = if ($Quality) { "quality" } else { "live" }
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 $flags = $env:RUSTFLAGS

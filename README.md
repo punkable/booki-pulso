@@ -4,7 +4,7 @@ Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windo
 
 ## Probar una llamada en privado
 
-1. Abre **booki-pulse.exe** de la compilación completa. La cámara y el micrófono empiezan apagados. También puedes abrir Pulse desde el dock en la [rama de integración de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx). La versión estable del dock todavía no incluye este panel.
+1. Abre **booki-pulse.exe** de **Pulse Ligero**, la opción inicial. La cámara y el micrófono empiezan apagados. También puedes abrir Pulse desde el dock en la [rama de integración de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx). La versión estable del dock todavía no incluye este panel.
 2. Selecciona la cámara y pulsa **Encender cámara**. Cambia entre **Difuso suave**, **Difuso intenso** y **Fondo verde** durante la prueba. La primera vez necesitas conexión para descargar el modelo que elijas. Si cambias de modelo o de procesador, apaga primero la cámara.
 3. Elige un micrófono. Con **Solo niveles** y **Probar micrófono** verás la entrada y la voz filtrada. Para oírte, detén la prueba, selecciona tus auriculares en **Destino de la voz** y pulsa **Escuchar mi voz**. La escucha comienza con volumen atenuado para reducir el riesgo de acople.
 4. En Booki, **Medir voz · 3 s** comprueba si el micrófono recibe señal. **Abrir Pulse** permite comparar en directo. Los ajustes de entrada y filtro de Booki se usan como preferencias iniciales. Los cambios dentro del panel duran esa sesión.
@@ -30,6 +30,12 @@ El programa solo publica resultados procesados al compartir. Si el filtro falla,
 - En la rama de integración, el widget de Booki recupera su ventana de Pulse al volver a pulsarlo. Al actualizar la lista se conserva la selección de cámara y micrófono durante la sesión. Si falta un dispositivo elegido, selecciona otro explícitamente.
 - En **Solo niveles**, habla durante unos segundos. La prueba te avisa si no hay señal, si es baja o si está cerca de saturar. **Ligera** incluye el filtro local de llamadas. La compilación completa añade **Equilibrada** e **Intensa**.
 
+### Voz avanzada desde Booki
+
+En la rama de integración, abre **Ajustes → Pulse**. La voz ligera y la cámara funcionan sin el paquete avanzado. Para añadir los perfiles Equilibrada e Intensa, descarga **Voz avanzada** y elige el perfil antes de abrir el panel o de iniciar la voz desde el dock. El paquete contiene un ejecutable completo con los pesos de DeepFilterNet3. Booki usa un solo motor por sesión. Si eliges Ligera, arranca el ejecutable pequeño. Para probar los perfiles directamente puedes abrir la versión completa por separado con Booki cerrado.
+
+En **Destino de la voz**, la primera opción deja los niveles en privado. La segunda, **Enviar a llamadas**, agrupa la conexión de VB-CABLE. Las demás permiten escucharte. En la aplicación de llamadas selecciona el micrófono indicado por Pulse y conserva tus auriculares habituales. Si la voz se oye metálica, prueba a desactivar el segundo filtro de ruido en la aplicación de llamadas.
+
 Consulta las [mediciones y pruebas de consumo](lab/efficiency.md).
 
 ## Recursos y privacidad
@@ -41,7 +47,7 @@ Consulta las [mediciones y pruebas de consumo](lab/efficiency.md).
 
 ## Compilar en Windows
 
-Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `./build-camera.ps1` en PowerShell y abre `target/release/booki-pulse.exe`. Una compilación directa sin `PULSE_CAMERA_DLL` deja disponible la vista previa privada. Ejecuta `./build-camera.ps1 -Light` para conservar la cámara virtual y el filtro local ligero sin los pesos de DeepFilterNet3. Sin características opcionales se obtiene el diagnóstico de consola.
+Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `./build-camera.ps1` en PowerShell y abre `target/release/booki-pulse.exe`. Una compilación directa sin `PULSE_CAMERA_DLL` deja disponible la vista previa privada. El script genera Pulse Ligero por defecto. Usa `./build-camera.ps1 -Quality` para incluir DeepFilterNet3. Sin características opcionales se obtiene el diagnóstico de consola.
 
 La [prueba de integración](.github/workflows/live.yml) ejecuta los tres filtros con señales sintéticas, verifica ambos modelos con el retrato público de Grace Hopper y captura el panel Direct2D real con niveles de ejemplo. No instala dispositivos ni abre sensores. Las [mediciones de laboratorio](lab/README.md) no representan el consumo de una videollamada completa.
 

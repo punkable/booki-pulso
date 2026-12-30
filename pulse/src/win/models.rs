@@ -8,6 +8,10 @@ use std::{
 };
 use windows_sys::Win32::Networking::WinHttp::*;
 
+pub struct Loaded {
+    pub bytes: Vec<u8>,
+    pub cached: bool,
+}
 pub struct Model {
     file: &'static str,
     domain: &'static str,
@@ -122,26 +126,37 @@ impl Model {
             self.valid(&data).then_some(data)
         }
     }
-    pub fn load(&self) -> Result<Vec<u8>> {
-        let cache = std::env::var_os("LOCALAPPDATA")
+    fn cache() -> Option<PathBuf> {
+        std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .filter(|p| p.is_absolute())
-            .map(|p| p.join("Booki/Pulse/models/v1"));
+            .map(|p| p.join("Booki/Pulse/models/v1"))
+    }
+    pub fn cached(&self) -> Option<Vec<u8>> {
+        self.read(&Self::cache()?)
+    }
+    pub fn load(&self) -> Result<Loaded> {
+        let cache = Self::cache();
         if let Some(bytes) = cache.as_deref().and_then(|p| self.read(p)) {
-            return Ok(bytes);
+            return Ok(Loaded {
+                bytes,
+                cached: true,
+            });
         }
         let bytes = self.download().ok_or(Issue::NotInstalled)?;
+        let mut cached = false;
         if let Some(folder) = cache
             && fs::create_dir_all(&folder).is_ok()
         {
             let path = folder.join(self.file);
-            if let Ok(mut f) = fs::File::create_new(&path)
-                && f.write_all(&bytes).is_err()
-            {
-                drop(f);
-                let _ = fs::remove_file(path);
+            if let Ok(mut f) = fs::File::create_new(&path) {
+                cached = f.write_all(&bytes).is_ok();
+                if !cached {
+                    drop(f);
+                    let _ = fs::remove_file(path);
+                }
             }
         }
-        Ok(bytes)
+        Ok(Loaded { bytes, cached })
     }
 }

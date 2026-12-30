@@ -1,15 +1,12 @@
 //! Session lifetime means stopping Pulse also withdraws the device.
-use super::{Issue, Result, camera::Apartment, panel::Picture};
+use super::{Issue, Result, camera::Apartment, panel::Frames};
 use pulse_wire::{
     MAX_AGE, SIZE, SOURCE,
     channel::{Channel, now},
     convert,
 };
 use std::{
-    sync::{
-        Mutex,
-        atomic::{AtomicBool, AtomicU32, Ordering},
-    },
+    sync::atomic::{AtomicBool, AtomicU32, Ordering},
     thread,
     time::Duration,
 };
@@ -27,7 +24,7 @@ impl Drop for Session {
         }
     }
 }
-pub fn run(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> Result<()> {
+pub fn run(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()> {
     let _apt = Apartment::enter()?;
     if !super::camera_install::installed() {
         return Err(Issue::NotInstalled);
@@ -77,7 +74,7 @@ impl Drop for Publisher {
         }
     }
 }
-fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> Result<()> {
+fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()> {
     let mut link = Publisher(None);
     let mut previous = None;
 
@@ -90,17 +87,28 @@ fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> R
         let receiver = link.0.as_ref().filter(|ch| ch.requested());
         status.store(if receiver.is_some() { 2 } else { 1 }, Ordering::Release);
         if let Some(channel) = receiver {
-            let frame = picture.lock().map_err(|_| Issue::Processing)?.clone();
+            // Wait for the next processed frame. The timeout bounds stop
+            // latency and lets us detect when a receiver goes away.
+            let frame = {
+                let guard = picture.latest.lock().map_err(|_| Issue::Processing)?;
+                let (latest, timeout) = picture
+                    .changed
+                    .wait_timeout_while(guard, Duration::from_millis(70), |p| {
+                        !stop.load(Ordering::Acquire)
+                            && (p.pixels.is_empty()
+                                || previous == Some(p.updated)
+                                || p.updated.elapsed() >= Duration::from_millis(MAX_AGE))
+                    })
+                    .map_err(|_| Issue::Processing)?;
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
+                if timeout.timed_out() || !channel.requested() {
+                    continue;
+                }
+                latest.clone()
+            };
             let updated = frame.updated;
-            if frame.pixels.is_empty()
-                || updated.elapsed() >= Duration::from_millis(MAX_AGE)
-                || previous == Some(updated)
-            {
-                // The Frame Server returns black after MAX_AGE. A dormant
-                // producer may be warming up, so keep the device registered.
-                thread::sleep(Duration::from_millis(8));
-                continue;
-            }
             let (w, h) = (frame.w, frame.h);
             output.resize(SIZE, 0);
             if !convert(&frame.pixels, w as usize, h as usize, &mut output) {
@@ -111,19 +119,18 @@ fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Mutex<Picture>) -> R
             }
             let timestamp = now().saturating_sub(updated.elapsed().as_millis() as u64);
             if channel.publish(&output, timestamp) {
-                previous = Some(updated)
+                previous = Some(updated);
+            } else {
+                thread::sleep(Duration::from_millis(10));
             }
+            continue;
         } else if previous.take().is_some()
             && let Some(channel) = link.0.as_ref()
         {
             channel.clear();
             output = Vec::new();
         }
-        thread::sleep(Duration::from_millis(if receiver.is_some() {
-            10
-        } else {
-            70
-        }));
+        thread::sleep(Duration::from_millis(150));
     }
     Ok(())
 }

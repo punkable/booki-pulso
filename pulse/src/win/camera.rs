@@ -130,7 +130,8 @@ pub struct Engine {
     pipeline: Pipeline,
 }
 impl Engine {
-    pub fn new(bytes: Vec<u8>, planar: bool, gpu: bool, size: (u32, u32)) -> Result<Self> {
+    pub fn new(data: models::Loaded, planar: bool, gpu: bool, size: (u32, u32)) -> Result<Self> {
+        let models::Loaded { bytes, cached } = data;
         let session = Session::new(&bytes, planar, gpu)
             .or_else(|err| {
                 if gpu {
@@ -141,7 +142,11 @@ impl Engine {
             })
             .map_err(|_| Issue::Model)?;
         Ok(Self {
-            bytes: if session.gpu { bytes } else { Vec::new() },
+            bytes: if session.gpu && !cached {
+                bytes
+            } else {
+                Vec::new()
+            },
             session,
             pipeline: Pipeline::new(size)?,
         })
@@ -156,8 +161,22 @@ impl Engine {
                     if !session.gpu {
                         return Err(Issue::Processing);
                     }
+                    // Never download with the camera open. Verify the on-disk model
+                    // again on GPU failure. Keep RAM weights only without a cache.
+                    let restored;
+                    let weights = if bytes.is_empty() {
+                        let model = if session.planar {
+                            models::MODNET
+                        } else {
+                            models::SELFIE
+                        };
+                        restored = model.cached().ok_or(Issue::Model)?;
+                        &restored
+                    } else {
+                        bytes
+                    };
                     *session =
-                        Session::new(bytes, session.planar, false).map_err(|_| Issue::Model)?;
+                        Session::new(weights, session.planar, false).map_err(|_| Issue::Model)?;
                     mask.fill(f32::NAN);
                     session.eval(input, mask).map_err(|_| Issue::Processing)?;
                 }

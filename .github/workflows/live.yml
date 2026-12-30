@@ -30,7 +30,7 @@ jobs:
         with:
           key: pulse-live
       - run: python tests/publication.py
-      - run: ./build-camera.ps1
+      - run: ./build-camera.ps1 -Quality
       - run: cargo test --locked --release --features quality --lib
       - run: cargo test --locked --release --features quality --bin booki-pulse
       - run: python tests/publication.py target/release/booki-pulse.exe
