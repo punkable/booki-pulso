@@ -30,16 +30,18 @@ jobs:
         with:
           key: pulse-live
       - run: python tests/publication.py
-      - run: cargo build --locked --release --features quality
+      - run: ./build-camera.ps1
       - run: cargo test --locked --release --features quality --lib
       - run: cargo test --locked --release --features quality --bin booki-pulse
       - run: python tests/publication.py target/release/booki-pulse.exe
+      - run: python tests/camera.py
       - run: python tests/live.py
       - uses: actions/upload-artifact@v7
         with:
           name: pulse-live-x64
           path: |
             target/release/booki-pulse.exe
+            camera/LICENSE-MIT
             pulse-live.png
             pulse-idle.png
           retention-days: 3

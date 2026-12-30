@@ -171,3 +171,23 @@ pub fn settings(mode: &str) -> Result<()> {
     println!("OPENED");
     Ok(())
 }
+
+#[cfg(feature = "live")]
+pub(super) fn receiver_label() -> Option<String> {
+    let devices = DeviceEnumerator::new().ok()?;
+    let endpoints = devices.get_device_collection(Direction::Capture).ok()?;
+    for i in 0..endpoints.get_nbr_devices().ok()? {
+        let d = endpoints.get_device_at_index(i).ok()?;
+        if pin(&d, false) == Some(Pin::Mic) {
+            let label = d.get_friendlyname().ok()?;
+            let label = label
+                .strip_suffix(" (VB-Audio Virtual Cable)")
+                .unwrap_or(&label);
+            let clean = booki_pulse::inputs::label(label);
+            if !clean.is_empty() {
+                return Some(clean.chars().take(22).collect());
+            }
+        }
+    }
+    None
+}

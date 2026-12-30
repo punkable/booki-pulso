@@ -248,4 +248,6 @@ pub fn local_test() -> Result<()> {
 pub mod panel;
 
 #[cfg(feature = "live")]
-mod obs;
+pub mod camera_install;
+#[cfg(feature = "live")]
+mod virtual_camera;

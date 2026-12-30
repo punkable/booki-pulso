@@ -81,6 +81,7 @@ dependencies = [
  "image",
  "ndarray",
  "nnnoiseless",
+ "pulse-wire",
  "sha2",
  "wasapi",
  "windows",
@@ -940,6 +941,22 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "pulse-camera"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "pulse-wire",
+ "windows",
+ "windows-core 0.62.2",
+]
+
+[[package]]
+name = "pulse-wire"
+version = "0.2.0-alpha.1"
+dependencies = [
+ "windows-sys",
 ]
 
 [[package]]

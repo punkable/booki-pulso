@@ -8,6 +8,10 @@ fn app() -> Result<()> {
         #[cfg(all(windows, feature = "live"))]
         [] => win::panel::open(false)?,
         #[cfg(all(windows, feature = "live"))]
+        [action, sid] if matches!(action.as_str(), "--install-camera" | "--remove-camera") => {
+            win::camera_install::apply(action == "--remove-camera", sid)?
+        }
+        #[cfg(all(windows, feature = "live"))]
         [arg] if arg == "--preview" => win::panel::open(false)?,
         [arg] if arg == "--booki-protocol" => {
             println!("booki-pulse 2 {}", env!("CARGO_PKG_VERSION"))

@@ -35,6 +35,7 @@ pub fn cameras() -> Win<Vec<(String, String)>> {
         let info = set.GetAt(i)?;
         let name = booki_pulse::inputs::label(&info.Name()?.to_string());
         if !name.is_empty()
+            && !name.to_ascii_lowercase().starts_with("pulse")
             && !name.eq_ignore_ascii_case("OBS Virtual Camera")
             && !name.to_ascii_lowercase().contains("nvidia broadcast")
         {

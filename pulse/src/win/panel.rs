@@ -36,6 +36,7 @@ const VIDEO: i32 = 110;
 const AUDIO: i32 = 111;
 const REFRESH: i32 = 112;
 const CABLE: i32 = 113;
+const REMOVE: i32 = 118;
 const SHARE: i32 = 114;
 const CAM_CONTROLS: [i32; 3] = [CAM, QUALITY, GPU];
 const MIC_CONTROLS: [i32; 3] = [MIC, ENGINE, DEST];
@@ -70,12 +71,12 @@ impl Sources {
         }
     }
 }
-struct Picture {
-    pixels: Vec<u8>,
-    w: i32,
-    h: i32,
+pub(super) struct Picture {
+    pub(super) pixels: Vec<u8>,
+    pub(super) w: i32,
+    pub(super) h: i32,
     gpu: bool,
-    updated: Instant,
+    pub(super) updated: Instant,
     fps: u32,
 }
 impl Picture {
@@ -135,8 +136,13 @@ struct Panel {
     meters: Arc<[AtomicU32; 2]>,
     levels: [u32; 2],
     cam: Option<Job>,
-    obs: Option<super::obs::Output>,
-    has_obs: bool,
+    share: Option<Job>,
+    setup: Option<Job>,
+    installed: bool,
+    status: Arc<AtomicU32>,
+    share_state: u32,
+    receiver: String,
+    notice: String,
     mic: Option<Job>,
     cam_note: String,
     mic_note: String,
@@ -253,7 +259,7 @@ unsafe fn confirm(hwnd: HWND, msg: &str) -> bool {
 fn error(e: Issue, cam: bool) -> String {
     match (e, cam) {
         (Issue::NotInstalled, true) => "Modelo no disponible. Revisa la conexión.",
-        (Issue::NotInstalled, false) => "Este motor no está instalado. Prueba RNNoise.",
+        (Issue::NotInstalled, false) => "Este motor no está instalado. Prueba Ligera.",
         (Issue::Model | Issue::Processing, true) => "Falló el efecto. Prueba Ligero y CPU.",
         (Issue::Model | Issue::Processing, false) => "Falló el filtro. Se silenció la salida.",
         (_, true) => "Revisa la cámara y los permisos de Windows.",
@@ -271,12 +277,12 @@ const BUTTONS: &[(i32, i32, i32, i32, i32, &str)] = &[
     (STRONG, 224, 493, 176, 39, "Difuso intenso"),
     (GREEN, 404, 493, 176, 39, "Fondo verde"),
     (VIDEO, 44, 551, 220, 45, "Encender cámara"),
-    (SHARE, 274, 551, 306, 45, "Compartir · OBS Virtual Camera"),
+    (SHARE, 274, 551, 306, 45, "Activar cámara virtual"),
     (MIC, 636, 154, 320, 40, "Micrófono"),
     (ENGINE, 636, 365, 320, 40, "Filtro de voz"),
     (DEST, 636, 444, 320, 40, "Salida de voz"),
     (AUDIO, 636, 551, 320, 45, "Probar micrófono"),
-    (CABLE, 778, 628, 198, 38, "Configurar audio"),
+    (CABLE, 778, 628, 198, 38, "Dispositivos"),
 ];
 impl Panel {
     unsafe fn new(hwnd: HWND, fixture: bool) -> Self {
@@ -294,8 +300,13 @@ impl Panel {
             meters: Arc::new([AtomicU32::new(0), AtomicU32::new(0)]),
             levels: [0, 0],
             cam: None,
-            obs: None,
-            has_obs: !fixture && super::obs::installed(),
+            share: None,
+            setup: None,
+            installed: !fixture && super::camera_install::installed(),
+            status: Arc::new(AtomicU32::new(0)),
+            share_state: u32::MAX,
+            notice: String::new(),
+            receiver: String::new(),
             mic: None,
             fixture,
             cam_note: "Cámara apagada".into(),
@@ -321,16 +332,11 @@ impl Panel {
                 SetWindowLongPtrW(item, GWLP_USERDATA, (id == SOFT) as isize);
             }
         }
-        options(
-            hwnd,
-            QUALITY,
-            &["Fondo ligero · 437 KiB", "Más detalle · 25 MiB"],
-            0,
-        );
+        options(hwnd, QUALITY, &["Modelo · Ligero", "Modelo · Detallado"], 0);
         options(hwnd, GPU, &["GPU automática", "Solo CPU"], 0);
-        let mut filters = vec!["Ligera · RNNoise"];
+        let mut filters = vec!["Ligera · llamadas"];
         if cfg!(feature = "quality") {
-            filters.extend(["Equilibrada · DeepFilterNet3", "Intensa · DeepFilterNet3"]);
+            filters.extend(["Equilibrada · voz natural", "Intensa · mucho ruido"]);
         }
         if super::root(super::Effect::Mic).is_ok() {
             filters.push("NVIDIA Audio Effects");
@@ -345,8 +351,9 @@ impl Panel {
             0
         };
         options(hwnd, ENGINE, &filters, profile);
-        ShowWindow(control(hwnd, SHARE), SW_HIDE);
+
         p.refresh();
+        p.share_controls();
         p
     }
 
@@ -400,7 +407,10 @@ impl Panel {
                 .map(|(name, _)| format!("Escuchar · {name}")),
         );
         if d.cable {
-            outputs.push("Compartir · VB-CABLE".into());
+            self.receiver = inventory::receiver_label().unwrap_or_else(|| "CABLE Output".into());
+            outputs.push("Enviar a llamadas".into());
+        } else {
+            outputs.push("Enviar a llamadas · Configurar…".into());
         }
         options(
             hwnd,
@@ -409,15 +419,6 @@ impl Panel {
             0,
         );
         caption(hwnd, AUDIO, "Probar micrófono");
-        caption(
-            hwnd,
-            CABLE,
-            if d.cable {
-                "Organizar VB-CABLE"
-            } else {
-                "Configurar audio"
-            },
-        );
         if d.cameras.is_empty() {
             self.cam_note = "Conecta una cámara y actualiza la lista".into();
         }
@@ -427,38 +428,141 @@ impl Panel {
         enable(hwnd, &[VIDEO], !d.cameras.is_empty());
         enable(hwnd, &[AUDIO], !d.mics.is_empty());
     }
-    unsafe fn end_share(&mut self) {
-        self.obs = None;
+    unsafe fn share_controls(&mut self) {
+        let state = if self.setup.is_some() {
+            1
+        } else if self
+            .share
+            .as_ref()
+            .is_some_and(|j| j.stop.load(Ordering::Acquire))
+        {
+            2
+        } else if self.share.is_some() {
+            3 + self.status.load(Ordering::Acquire)
+        } else if !super::camera_install::bundled() {
+            6
+        } else if !self.installed {
+            7
+        } else if self.ready() {
+            8
+        } else {
+            9
+        };
+        if self.share_state == state {
+            return;
+        }
+        self.share_state = state;
+        let text = match state {
+            1 => "Configurando cámara…",
+            2 => "Deteniendo vídeo…",
+            3 => "Iniciando salida…",
+            4 | 5 => "Dejar de compartir",
+            6 => "Solo vista previa",
+            7 => "Activar cámara virtual",
+            8 => "Compartir cámara Pulse",
+            _ => "Cámara virtual lista",
+        };
+        enable(self.hwnd, &[SHARE], matches!(state, 3..=5 | 7 | 8));
+        mark(self.hwnd, SHARE, matches!(state, 3..=5));
+        caption(self.hwnd, SHARE, text);
         InvalidateRect(self.hwnd, null(), 0);
-        mark(self.hwnd, SHARE, false);
-        caption(self.hwnd, SHARE, "Compartir · OBS Virtual Camera");
+    }
+    fn ready(&self) -> bool {
+        self.cam
+            .as_ref()
+            .is_some_and(|j| !j.stop.load(Ordering::Acquire))
+            && self.frame.lock().is_ok_and(|pic| {
+                !pic.pixels.is_empty()
+                    && pic.updated.elapsed() < Duration::from_millis(pulse_wire::MAX_AGE)
+            })
+    }
+    unsafe fn setup_camera(&mut self, remove: bool) {
+        if self.setup.is_some()
+            || self.share.is_some()
+            || remove != self.installed
+            || !super::camera_install::bundled()
+        {
+            return;
+        }
+        let message = if remove {
+            "Se quitará la cámara virtual Pulse de Windows. Cierra antes tus videollamadas. ¿Continuar?"
+        } else {
+            "Windows pedirá permiso para registrar el componente de cámara de Pulse en Archivos de programa. Es solo para este equipo con Windows 11. No se activará la webcam ni se compartirá vídeo. ¿Continuar?"
+        };
+        if !confirm(self.hwnd, message) {
+            return;
+        }
+        self.notice.clear();
+        self.setup = Some(Job::new(move |_| super::camera_install::request(remove)));
+        self.share_controls();
+        SetTimer(self.hwnd, 1, 33, None);
+    }
+    unsafe fn end_share(&mut self) {
+        if let Some(job) = &self.share {
+            job.cancel()
+        }
+        self.share_controls();
     }
     unsafe fn toggle_share(&mut self) {
-        if self.obs.is_some() {
+        if self.share.is_some() {
             self.end_share();
             return;
         }
-        if !self.has_obs
-            || self.cam.is_none()
+        if !self.installed {
+            self.setup_camera(false);
+            return;
+        }
+        if self.setup.is_some()
+            || !self.ready()
             || !confirm(
                 self.hwnd,
-                "Se compartirá la imagen con el efecto activo en OBS Virtual Camera. Otras aplicaciones de esta sesión podrán verla. El recorte puede mostrar partes del fondo. ¿Compartir vídeo?",
+                "Las aplicaciones de tu sesión podrán ver la imagen filtrada. El recorte puede mostrar parte del fondo. ¿Compartir vídeo?",
             )
         {
             return;
         }
-        let slot = self.frame.lock().unwrap_or_else(|e| e.into_inner());
-        if slot.pixels.is_empty() || slot.updated.elapsed() > Duration::from_millis(800) {
-            return;
+        self.notice.clear();
+        let picture = self.frame.clone();
+        self.status.store(0, Ordering::Release);
+        let status = self.status.clone();
+        self.share = Some(Job::new(move |stop| {
+            super::virtual_camera::run(&stop, &status, &picture)
+        }));
+        self.share_controls();
+    }
+    unsafe fn poll_output(&mut self) {
+        for setup in [true, false] {
+            let slot = if setup {
+                &mut self.setup
+            } else {
+                &mut self.share
+            };
+            if !slot
+                .as_ref()
+                .is_some_and(|j| j.task.as_ref().is_some_and(|t| t.is_finished()))
+            {
+                continue;
+            }
+            let mut job = slot.take().unwrap();
+            let failed = !job.task.take().unwrap().join().is_ok_and(|r| r.is_ok());
+            let cancelled = job.stop.load(Ordering::Acquire);
+            if setup {
+                self.installed = super::camera_install::installed();
+                self.notice = if failed {
+                    "Cambio cancelado o sin permiso. Usa una cuenta administradora de Windows 11."
+                } else if self.installed {
+                    "Cámara lista. Enciéndela y pulsa «Compartir cámara Pulse»."
+                } else {
+                    "Cámara virtual retirada. La vista previa sigue disponible."
+                }
+                .into();
+            } else if failed && !cancelled {
+                self.notice="Se detuvo la salida. Revisa el efecto, los permisos de cámara y otras instancias de Pulse.".into();
+            } else {
+                self.notice.clear()
+            }
         }
-        self.obs = super::obs::Output::start(slot.w, slot.h);
-        drop(slot);
-        if self.obs.is_some() {
-            mark(self.hwnd, SHARE, true);
-            caption(self.hwnd, SHARE, "Dejar de compartir vídeo");
-        } else {
-            MessageBoxW(self.hwnd,wide("No se pudo iniciar la salida. Comprueba que OBS Virtual Camera esté instalada y no se esté emitiendo desde otra aplicación.").as_ptr(),wide("Pulse").as_ptr(),MB_ICONINFORMATION);
-        }
+        self.share_controls();
     }
     unsafe fn active_controls(&self, camera: bool) {
         let (items, id, title) = if camera {
@@ -475,7 +579,7 @@ impl Panel {
         if let Some(job) = &self.cam {
             job.cancel();
             self.end_share();
-            ShowWindow(control(self.hwnd, SHARE), SW_HIDE);
+
             self.cam_note = "Deteniendo…".into();
             self.frame = Arc::new(Mutex::new(Picture::new()));
             return;
@@ -520,6 +624,16 @@ impl Panel {
             return;
         }
         let hwnd = self.hwnd;
+        if !self.devices.cable && index(hwnd, DEST) == self.devices.outputs.len() + 1 {
+            if self.devices.route == Some(booki_pulse::cable::Route::Absent) {
+                voice_help(hwnd)
+            } else {
+                thread::spawn(|| {
+                    let _ = inventory::settings("list");
+                });
+            }
+            return;
+        }
         let Some((_, mic)) = self.devices.mics.get(index(hwnd, MIC)) else {
             self.mic_note = "Elige una entrada de voz.".into();
             return;
@@ -547,11 +661,14 @@ impl Panel {
         } else if self.devices.cable && out == self.devices.outputs.len() + 1 {
             if !confirm(
                 hwnd,
-                "Todas las aplicaciones que escuchen CABLE Output recibirán tu voz filtrada. ¿Compartir?",
+                &format!(
+                    "Todas las aplicaciones que escuchen «{}» recibirán tu voz filtrada. ¿Compartir?",
+                    self.receiver
+                ),
             ) {
                 return;
             }
-            (direct::Sink::Cable, "Compartiendo en CABLE Output")
+            (direct::Sink::Cable, "Enviando voz filtrada a llamadas")
         } else {
             return;
         };
@@ -607,7 +724,7 @@ impl Panel {
                 self.cam_note = msg;
                 mark(self.hwnd, VIDEO, false);
                 self.end_share();
-                ShowWindow(control(self.hwnd, SHARE), SW_HIDE);
+
                 enable(self.hwnd, &CAM_CONTROLS, true);
                 caption(self.hwnd, VIDEO, "Encender cámara");
             } else {
@@ -624,7 +741,9 @@ impl Panel {
             );
             InvalidateRect(self.hwnd, null(), 0);
         }
-        if self.mic.is_none() && self.cam.is_none() {
+        self.poll_output();
+        if self.mic.is_none() && self.cam.is_none() && self.setup.is_none() && self.share.is_none()
+        {
             KillTimer(self.hwnd, 1);
         }
         if self.mic.is_some() {
@@ -634,23 +753,6 @@ impl Panel {
             InvalidateRect(self.hwnd, &rect(630, 200, 330, 130), 0);
         }
         if self.cam.is_some() {
-            if self.has_obs {
-                let frame = self.frame.lock().unwrap_or_else(|e| e.into_inner());
-                let valid = !frame.pixels.is_empty()
-                    && frame.updated.elapsed() <= Duration::from_millis(800);
-                let lost = self
-                    .obs
-                    .as_mut()
-                    .is_some_and(|v| !valid || !v.send(&frame.pixels, frame.updated));
-                drop(frame);
-                if lost {
-                    self.end_share();
-                }
-                let item = control(self.hwnd, SHARE);
-                if (IsWindowVisible(item) != 0) != valid {
-                    ShowWindow(item, if valid { SW_SHOWNA } else { SW_HIDE });
-                }
-            }
             InvalidateRect(self.hwnd, &rect(40, 150, 544, 310), 0);
         }
     }
@@ -667,6 +769,7 @@ impl Panel {
         match id {
             VIDEO => self.toggle_camera(),
             SHARE => self.toggle_share(),
+            REMOVE => self.setup_camera(true),
             AUDIO => self.toggle_audio(),
             REFRESH => self.refresh(),
             SOFT | STRONG | GREEN => {
@@ -685,6 +788,12 @@ impl Panel {
                         "Probar micrófono"
                     } else if i <= self.devices.outputs.len() {
                         "Escuchar mi voz"
+                    } else if !self.devices.cable {
+                        if self.devices.route == Some(booki_pulse::cable::Route::Absent) {
+                            "Cómo conectar la voz"
+                        } else {
+                            "Abrir sonido de Windows"
+                        }
                     } else {
                         "Compartir voz"
                     },
@@ -696,7 +805,31 @@ impl Panel {
     }
 }
 thread_local! {static UI:std::cell::RefCell<Option<Panel>>=const{std::cell::RefCell::new(None)};}
-unsafe fn sound_menu(hwnd: HWND, route: Option<booki_pulse::cable::Route>, extra: bool) {
+unsafe fn voice_help(hwnd: HWND) {
+    let text = "Para enviar tu voz filtrada a otras aplicaciones basta con VB-CABLE estándar. Si tu Booki incluye Pulse, cierra este panel y usa Ajustes → Pulse → Instalar VB-CABLE.\n\nEl controlador añade un micrófono y dos salidas. Reinicia Windows y comprueba tus dispositivos predeterminados. La cámara y la escucha privada funcionan sin el cable.\n\n¿Abrir la página oficial de VB-Audio?";
+    if MessageBoxW(
+        hwnd,
+        wide(text).as_ptr(),
+        wide("Voz para llamadas").as_ptr(),
+        MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2,
+    ) == IDYES
+    {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            hwnd,
+            wide("open").as_ptr(),
+            wide("https://vb-audio.com/Cable/").as_ptr(),
+            null(),
+            null(),
+            SW_SHOWNORMAL,
+        );
+    }
+}
+unsafe fn sound_menu(
+    hwnd: HWND,
+    route: Option<booki_pulse::cable::Route>,
+    extra: bool,
+    remove: bool,
+) {
     use booki_pulse::cable::Route;
     let m = CreatePopupMenu();
     if m.is_null() {
@@ -710,16 +843,20 @@ unsafe fn sound_menu(hwnd: HWND, route: Option<booki_pulse::cable::Route>, extra
             wide(label).as_ptr(),
         );
     };
+    if remove {
+        add(5, "Quitar cámara virtual Pulse…");
+        AppendMenuW(m, MF_SEPARATOR, 0, null());
+    }
     match route {
         Some(Route::Ready) => {
-            add(1, "Micrófono para apps · CABLE Output → Pulse");
-            add(2, "Envío a Pulse · CABLE Input → Pulse Link");
+            add(1, "Renombrar el micrófono para llamadas…");
+            add(2, "Renombrar la conexión de audio…");
             if extra {
-                add(3, "Opcional · CABLE In 16 Ch → No permitir");
+                add(3, "Ocultar la salida de 16 canales en Windows…");
             }
         }
         Some(Route::Default) => add(0, "Elige dispositivos físicos como predeterminados"),
-        Some(Route::Absent) => add(0, "Para compartir la voz, activa VB-CABLE en Booki"),
+        Some(Route::Absent) => add(6, "Cómo enviar mi voz a llamadas…"),
         _ => add(0, "Revisa el audio antes de instalar otro cable"),
     }
     add(4, "Todos los dispositivos de sonido");
@@ -736,6 +873,14 @@ unsafe fn sound_menu(hwnd: HWND, route: Option<booki_pulse::cable::Route>, extra
     );
     DestroyMenu(m);
     let mode = match choice {
+        5 => {
+            PostMessageW(hwnd, WM_COMMAND, REMOVE as usize, 0);
+            return;
+        }
+        6 => {
+            voice_help(hwnd);
+            return;
+        }
         1 => "mic",
         2 => "send",
         3 => "extra",
@@ -768,13 +913,17 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_COMMAND if w == CABLE as usize => {
             let state = UI.with(|u| {
                 u.try_borrow().ok().and_then(|ui| {
-                    ui.as_ref()
-                        .filter(|p| !p.fixture)
-                        .map(|p| (p.devices.route, p.devices.extra))
+                    ui.as_ref().filter(|p| !p.fixture).map(|p| {
+                        (
+                            p.devices.route,
+                            p.devices.extra,
+                            p.installed && p.share.is_none() && p.setup.is_none(),
+                        )
+                    })
                 })
             });
-            if let Some((route, extra)) = state {
-                sound_menu(hwnd, route, extra);
+            if let Some((route, extra, remove)) = state {
+                sound_menu(hwnd, route, extra, remove);
             }
             0
         }
@@ -1038,7 +1187,23 @@ pub fn open(fixture: bool) -> Result<()> {
                 }
             }
         }
-        UI.with(|u| u.borrow_mut().take());
+        let mut panel = UI.with(|u| u.borrow_mut().take());
+        if let Some(p) = &mut panel {
+            for job in [&p.share, &p.cam, &p.mic].into_iter().flatten() {
+                job.cancel()
+            }
+            if let Some(job) = &mut p.share
+                && let Some(task) = job.task.take()
+            {
+                // Give the publisher a bounded window to clear both slots before exit.
+                for _ in 0..40 {
+                    if task.is_finished() {
+                        break;
+                    }
+                    thread::sleep(Duration::from_millis(5));
+                }
+            }
+        }
         Ok(())
     }
 }

@@ -6,7 +6,7 @@ Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windo
 
 1. Abre **booki-pulse.exe** de la compilación completa. La cámara y el micrófono empiezan apagados. También puedes abrir Pulse desde el dock en la [rama de integración de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx). La versión estable del dock todavía no incluye este panel.
 2. Selecciona la cámara y pulsa **Encender cámara**. Cambia entre **Difuso suave**, **Difuso intenso** y **Fondo verde** durante la prueba. La primera vez necesitas conexión para descargar el modelo que elijas. Si cambias de modelo o de procesador, apaga primero la cámara.
-3. Elige un micrófono. Con **Solo niveles** y **Probar micrófono** verás la entrada y la voz filtrada. Para oírte, detén la prueba, selecciona tus auriculares en **Escucha y salida** y pulsa **Escuchar mi voz**. La escucha comienza con volumen atenuado para reducir el riesgo de acople.
+3. Elige un micrófono. Con **Solo niveles** y **Probar micrófono** verás la entrada y la voz filtrada. Para oírte, detén la prueba, selecciona tus auriculares en **Destino de la voz** y pulsa **Escuchar mi voz**. La escucha comienza con volumen atenuado para reducir el riesgo de acople.
 4. En Booki, **Medir voz · 3 s** comprueba si el micrófono recibe señal. **Abrir Pulse** permite comparar en directo. Los ajustes de entrada y filtro de Booki se usan como preferencias iniciales. Los cambios dentro del panel duran esa sesión.
 5. Para cambiar de dispositivo, detén el canal y elige otro. Si acabas de conectar un dispositivo, detén ambos y pulsa **Actualizar lista**. Si Windows deniega el acceso, revisa **Configuración → Privacidad y seguridad** y el permiso para aplicaciones de escritorio.
 
@@ -15,23 +15,25 @@ Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windo
 | Quiero | Qué hago en Pulse | Qué elijo en la otra aplicación |
 | --- | --- | --- |
 | Solo previsualizar | Mantengo la vista local y los medidores | Nada |
-| Enviar voz | Con un cable estándar disponible, elijo **Compartir · VB-CABLE** y confirmo | **CABLE Output** o su nombre personalizado |
-| Enviar vídeo | Con la cámara virtual de OBS ya registrada, enciendo la cámara y pulso **Compartir · OBS Virtual Camera** | **OBS Virtual Camera** |
+| Enviar voz | Con un cable estándar disponible, elijo **Enviar a llamadas** y confirmo | **CABLE Output** o su nombre personalizado |
+| Enviar vídeo | **Activar cámara virtual** una vez, luego **Encender cámara** y **Compartir cámara Pulse** | **Pulse**, con el sufijo de cámara virtual que añada Windows |
 
-La salida de vídeo es experimental y reutiliza el [protocolo de memoria compartida de OBS](https://github.com/obsproject/obs-studio/blob/master/plugins/win-dshow/shared-memory-queue.c). Deja apagada la emisión de la cámara virtual en OBS. Pulse rechaza un canal ocupado. No instala OBS ni registra una cámara propia. Hace falta validar la recepción en cada aplicación y en hardware real.
+La [cámara virtual de Pulse](camera/README.md) usa Media Foundation de Windows 11 x64. El ejecutable incorpora su propio componente de vídeo. Windows pedirá permiso de administrador al registrarlo para tu cuenta. Esto no enciende la webcam. La vista previa funciona sin registro. Pulsa **Dejar de compartir** para volver a la vista privada. En **Dispositivos** puedes quitar la cámara virtual. La recepción en aplicaciones reales está pendiente de validación.
+
+Para la voz, **Destino de la voz → Enviar a llamadas** reutiliza un cable estándar si está listo. Si falta, puedes abrir la guía. Los medidores y la escucha por auriculares funcionan sin instalar el cable. Pulse conserva los dispositivos predeterminados y deja la salida de 16 canales fuera de los selectores.
 
 El programa solo publica resultados procesados al compartir. Si el filtro falla, termina la salida afectada. Si deja de recibir imágenes recientes, retira la vista y detiene la emisión. Las demás aplicaciones que lean ese canal pueden recibir la misma señal. El recorte puede mostrar partes del fondo. Comprueba la imagen antes de compartir y evita elegir los dispositivos físicos en la aplicación receptora.
 
 ## Recursos y privacidad
 
-- **Fondo ligero** usa [Selfie Segmentation](https://github.com/royshil/obs-backgroundremoval/tree/132e15f147504f1a07b632806c1073e368065fb6/data/models) de unos 437 KiB. **Más detalle** usa [MODNet](https://huggingface.co/Xenova/modnet) de unos 25 MiB. Cada modelo se descarga bajo demanda desde su origen y se comprueba por tamaño y SHA-256. Solo los modelos se guardan en `%LOCALAPPDATA%\Booki\Pulse\models\v1`.
+- **Modelo · Ligero** usa [Selfie Segmentation](https://github.com/royshil/obs-backgroundremoval/tree/132e15f147504f1a07b632806c1073e368065fb6/data/models) de unos 437 KiB. **Modelo · Detallado** usa [MODNet](https://huggingface.co/Xenova/modnet) de unos 25 MiB. Cada modelo se descarga bajo demanda desde su origen y se comprueba por tamaño y SHA-256. Solo los modelos se guardan en `%LOCALAPPDATA%\Booki\Pulse\models\v1`.
 - **GPU automática** pide a Windows ML una GPU DirectX para la segmentación. Se comprueba el adaptador y se intenta CPU si falla. La insignia muestra la ruta seleccionada y los fotogramas procesados por segundo. La composición del fondo se ejecuta en CPU. Se solicita vídeo de hasta 1280 × 720 a un máximo de 30 fps y se conserva el último resultado disponible.
 - **Ligera** usa [RNNoise en Rust](https://github.com/jneem/nnnoiseless). **Equilibrada** e **Intensa** usan [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) con atenuación limitada a 9 dB o estándar. Los perfiles locales funcionan en CPU a 48 kHz. La versión completa incluye sus pesos. NVIDIA Audio Effects es una alternativa opcional si está instalado.
 - Pulse procesa las muestras en memoria. No graba a disco ni envía imágenes, audio o nombres de dispositivo al descargar modelos. El servidor que entrega un modelo recibe una solicitud HTTPS normal. La versión de prueba no modifica proyectos ni grabaciones de Pulso o Estudio. El código anterior se conserva en [legacy](legacy/README.md).
 
 ## Compilar en Windows
 
-Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `cargo build --locked --release --features quality` y abre `target/release/booki-pulse.exe`. Con `--features live` el panel solo incluye el filtro local ligero. Sin características opcionales se obtiene el diagnóstico de consola.
+Con Rust estable para Windows x64 y las herramientas de compilación de Visual Studio, ejecuta `./build-camera.ps1` en PowerShell y abre `target/release/booki-pulse.exe`. Una compilación directa sin `PULSE_CAMERA_DLL` deja disponible la vista previa privada. Con `--features live` el panel solo incluye el filtro local ligero. Sin características opcionales se obtiene el diagnóstico de consola.
 
 La [prueba de integración](.github/workflows/live.yml) ejecuta los tres filtros con señales sintéticas, verifica ambos modelos con el retrato público de Grace Hopper y captura el panel Direct2D real con niveles de ejemplo. No instala dispositivos ni abre sensores. Las [mediciones de laboratorio](lab/README.md) no representan el consumo de una videollamada completa.
 

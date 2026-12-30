@@ -1,5 +1,6 @@
 [workspace]
-members = ["pulse"]
+members = ["pulse","camera","wire"]
+default-members = ["pulse"]
 exclude = ["legacy"]
 resolver = "3"
 

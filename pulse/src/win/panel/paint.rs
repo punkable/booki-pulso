@@ -408,11 +408,18 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         txt("Pulse", 82., 27., 74., -26, INK);
         txt("por Booki", 159., 31., 103., 14, SUB);
         let sharing =
-            p.obs.is_some() || (p.mic.is_some() && index(p.hwnd, DEST) > p.devices.outputs.len());
+            p.share.is_some() || (p.mic.is_some() && index(p.hwnd, DEST) > p.devices.outputs.len());
         let status = if p.fixture {
             "Prueba de interfaz"
+        } else if p.share.is_some()
+            && p.mic.is_some()
+            && index(p.hwnd, DEST) > p.devices.outputs.len()
+        {
+            "Vídeo y voz"
+        } else if p.share.is_some() {
+            "Vídeo activo"
         } else if sharing {
-            "Compartiendo"
+            "Voz en directo"
         } else if p.mic.is_some() && index(p.hwnd, DEST) > 0 {
             "Escucha local"
         } else {
@@ -454,6 +461,15 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             b.box4([57., 167., 128., 28.], 14., 0x1c1c1c);
             b.box4([69., 178., 6., 6.], 3., MINT);
             txt(&status, 82., 167., 102., -12, INK);
+            let (tag, ink) = match p.share_state {
+                3 => ("Iniciando…", GOLD),
+                4 => ("Lista para llamadas", GOLD),
+                5 => ("En directo", MINT),
+                2 => ("Deteniendo…", GOLD),
+                _ => ("Vista privada", INK),
+            };
+            b.box4([414., 167., 153., 28.], 14., 0x1c1c1c);
+            b.text(tag, [416., 167., 149., 28.], -12, ink, true);
         } else {
             *b.bitmap.borrow_mut() = None;
             for (side, c) in [(86., 0x1c1c1c), (62., 0x252525), (44., 0x392f28)] {
@@ -481,20 +497,6 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         txt("Fondo", 44., 463., 98., -13, SUB);
         if p.cam.is_some() {
             txt("Puedes cambiarlo en directo", 392., 463., 188., 12, SUB);
-        }
-        if !p.has_obs || p.cam.is_none() {
-            txt(
-                if p.has_obs {
-                    "Comparte al encender la cámara"
-                } else {
-                    "Vista previa local"
-                },
-                284.,
-                558.,
-                286.,
-                13,
-                SUB,
-            );
         }
         let is_on = p.mic.is_some();
         let note = if p.fixture && is_on {
@@ -537,21 +539,34 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             }
         }
         txt("Reducción de ruido", 636., 336., 306., -14, INK);
-        txt("Escucha y salida", 636., 415., 312., -14, INK);
+        txt("Destino de la voz", 636., 415., 312., -14, INK);
         let destination = index(p.hwnd, DEST);
-        let hint = if is_on || p.mic_note != "Micrófono apagado" {
+        let selected = format!("Elige «{}» en tu llamada.", p.receiver);
+        let setup = destination > p.devices.outputs.len() && !p.devices.cable;
+        let hint = if setup {
+            use booki_pulse::cable::Route;
+            match p.devices.route {
+                Some(Route::Absent) => "Para llamadas necesitas VB-CABLE estándar.",
+                Some(Route::Default) => "Usa tu audio físico por defecto en Windows.",
+                _ => "No se detectó una conexión de audio segura.",
+            }
+        } else if is_on || p.mic_note != "Micrófono apagado" {
             &p.mic_note
         } else if destination == 0 {
             "Solo verás los niveles. No se guarda audio."
         } else if destination <= p.devices.outputs.len() {
             "Usa auriculares para evitar el eco."
         } else {
-            "Elige CABLE Output en la otra aplicación."
+            &selected
         };
         txt(hint, 636., 492., 320., 13, if is_on { MINT } else { SUB });
         if is_on {
             txt(
-                "Detén el micrófono para cambiar la salida.",
+                if destination > p.devices.outputs.len() {
+                    &selected
+                } else {
+                    "Detén el micrófono para cambiar la salida."
+                },
                 636.,
                 514.,
                 320.,
@@ -560,7 +575,11 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             );
         } else if !p.devices.cable {
             txt(
-                "Para oírte, elige tus auriculares arriba.",
+                if setup {
+                    "La cámara funciona por separado."
+                } else {
+                    "Para oírte, elige tus auriculares arriba."
+                },
                 636.,
                 514.,
                 320.,
@@ -577,7 +596,23 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                     "Prueba de Windows con dispositivos de ejemplo y sensores apagados."
                 }
             } else {
-                "Procesamiento local. La cámara y el micrófono se activan por separado."
+                match p.share_state {
+                    1 => "Acepta el permiso de Windows para completar el cambio.",
+                    4 => {
+                        "En tu videollamada, elige «Pulse» como cámara. Si no aparece, vuelve a abrir la app."
+                    }
+                    5 => {
+                        "Una aplicación está usando la cámara Pulse. El micrófono se comparte por separado."
+                    }
+                    _ if !p.notice.is_empty() => &p.notice,
+                    7 => {
+                        "Vista previa privada. Activa la cámara virtual solo si quieres usar Pulse en llamadas."
+                    }
+                    8 => {
+                        "Revisa el fondo antes de compartir. El micrófono se controla por separado."
+                    }
+                    _ => "Procesamiento local. La cámara y el micrófono se activan por separado.",
+                }
             },
             56.,
             633.,
