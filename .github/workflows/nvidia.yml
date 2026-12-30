@@ -31,7 +31,14 @@ jobs:
           curl.exe --proto '=https' --fail --silent --show-error --max-time 360 --max-filesize $package.bytes -o $out $package.url
           if ($LASTEXITCODE -or ((Get-Item $out).Length -ne $package.bytes)) { throw 'Unexpected package size' }
           if ((Get-FileHash $out).Hash -ne $package.sha256) { throw 'Unrecognized package' }
+          $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+          if (!$tool) { throw 'Windows SDK is missing' }
+          & $tool verify /pa /v $out
+          $toolStatus = $LASTEXITCODE
           $signature = Get-AuthenticodeSignature -LiteralPath $out
+          Write-Host $signature.StatusMessage
+          if ($toolStatus) { throw 'SignTool rejected the package' }
           if ($signature.Status -ne 'Valid') { throw "Invalid signature ($($signature.Status))" }
           $publisher = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
           if ($publisher -ne 'NVIDIA Corporation') { throw 'Unexpected publisher' }
