@@ -40,3 +40,5 @@ config.json
 credentials.json
 recent.json
 workspace.json
+
+/legacy/target/

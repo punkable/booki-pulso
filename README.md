@@ -1,43 +1,32 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/brand/firma-oscuro.svg"/>
-    <img src="assets/brand/firma.svg" width="340" alt="Pulso · Vídeo por Booki"/>
-  </picture>
-</h1>
+# Pulse · Booki
 
-**Pulso** graba desde el dock de [Booki 3](https://github.com/punkable/booki). **Estudio** combina vídeo, fotos y sonido en una línea de tiempo por capas. Puedes activar cada complemento por separado.
+Prototipo de efectos locales con tecnología NVIDIA Maxine para Windows 11 x64 y GeForce RTX 40. Esta rama permite probar el motor con señales sintéticas. Aún no crea una cámara ni un micrófono virtual. No hace falta entregar el directorio de NVIDIA Broadcast, una grabación ni un registro de tu PC.
 
-**Alfa 0.1.1 · Windows x64 y ARM64 · Interfaz en español**
+## Probar los motores
 
-[Descargas públicas](https://github.com/punkable/booki-pulso/releases) · [Guía de uso](docs/edicion.md) · [Cambios](docs/0.1.1.md) · [Privacidad](docs/privacidad.md)
+1. Revisa el controlador y los requisitos de [NVIDIA](https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-sdk/resources/). Elige la familia RTX 40 (Ada) para Audio Effects o Video Effects según lo que quieras probar. Usa el instalador oficial y su carpeta predeterminada. Ningún modelo ni biblioteca de NVIDIA se incluye en este repositorio.
+2. Compila con Rust estable en Windows x64 mediante `cargo build --release --locked`. En PowerShell, desde el repositorio, ejecuta `./target/release/booki-pulse.exe --check`. Comprueba los archivos y la presencia de dispositivos sin abrir los sensores ni cargar modelos. Una detección positiva no garantiza que el controlador sea compatible.
+3. Prueba cada motor por separado. Cada proceso sale tras la prueba para liberar sus recursos.
 
-## Empezar desde tu Booki
-
-1. Actualiza tu instalación desde **Ajustes → Actualizar Booki**. Si aún no tienes Booki, [descarga el instalador oficial](https://github.com/punkable/booki/releases).
-2. En **Ajustes → Complementos** activa Pulso, Estudio o ambos. En la pestaña de cada uno pulsa **Instalar**. Booki descarga el ejecutable correspondiente y verifica el manifiesto firmado. Puedes hacerlo sin iniciar sesión en GitHub.
-3. Instala FFmpeg desde el catálogo cuando se solicite. Usa **Actualizar** en cada pestaña para recibir nuevas versiones de los complementos.
-4. Para probar sin capturar datos reales, usa **Ensayar con Pulso**. Abre **Estudio → Abrir editor → Tomas** y elige una grabación de ensayo. **F11** ocupa el monitor y **Espacio** reproduce o pausa.
-
-## Del dock al montaje
-
-Fija el widget **Pulso** al dock. En Booki 3.0.1, pulsa el círculo rojo y elige **Grabar pantalla completa (principal)** o **Elegir ventana o juego**. El menú indica qué audio se incluirá. La selección de pantalla inicia la grabación directamente. En Booki 3.0.0 el círculo abre Ajustes. Pausa y reanuda dentro del mismo vídeo, corta para preparar otra toma o vuelve al dock con la cuadrícula. En un escritorio extendido puedes pasar los mandos al segundo monitor.
-
-![Reproducción en la ventana de Estudio](docs/screenshots/qhd-play.png)
-
-Arrastra vídeos, fotos y audio desde el Explorador a Estudio. Mueve una capa por su cabecera o recorta por los bordes. **Ctrl+B** divide, **Ctrl+D** separa el sonido y las flechas recorren fotogramas. En **Clips**, añade un fondo con **Color** y selecciona el primer plano para aplicar **Croma**.
-
-| Foto original | Croma al 20 % y fondo azul |
+| Comando del ejecutable | Qué prueba |
 | --- | --- |
-| ![Foto con pantalla verde](docs/screenshots/green.png) | ![La misma foto con una capa de color](docs/screenshots/keyed.png) |
+| `--probe mic` | Supresión de ruido de NVIDIA a 48 kHz con impulsos de prueba |
+| `--probe green` | Segmentación en GPU y composición sobre verde en Rust a 720p |
+| `--probe blur` | Segmentación y desenfoque de fondo en GPU a 720p |
 
-Pulsa **A** para mezclar pistas, escuchar una sola, crear fundidos o dibujar cambios de volumen. En **Proxies** puedes preparar copias ligeras para el visor. **Guardar como** conserva las decisiones de edición y las referencias a los medios. **Exportar MP4** crea un vídeo nuevo a partir de los originales.
+La salida muestra memoria privada y conjunto de trabajo del proceso en KiB antes y después de cargar el modelo y tras procesar la señal. No son medidas de VRAM ni una comparación de calidad con Broadcast. Los códigos de fallo omiten rutas y nombres de dispositivos. No hay grabación, telemetría ni instalación de controladores.
 
-![Mezclador con automatización y medidor estéreo](docs/screenshots/mixer.png)
+## Alcance y compatibilidad
 
-Las capturas proceden de la ventana de Estudio en Windows con material sintético. La prueba automatiza los controles y lee la superficie de Direct2D. La fluidez depende del equipo y del montaje.
+Solo se compila Pulse. El grabador y Estudio se conservan en [legacy](legacy/README.md) como referencia de la alfa anterior. No se importan perfiles ni se limpian proyectos, grabaciones o cachés previos. El protocolo `booki-pulse 2` es independiente del grabador y no acepta sus comandos.
 
-## Antes de compartir
+Para que otras aplicaciones puedan recibir los efectos hacen falta una [fuente Media Foundation de cámara virtual](https://learn.microsoft.com/windows/win32/api/mfvirtualcamera/nf-mfvirtualcamera-mfcreatevirtualcamera) y una ruta de audio virtual compatible con Windows. No cambies el dispositivo predeterminado ni desactives la verificación de controladores para esta prueba.
 
-Los complementos usan tu perfil de Booki. Conserva copias de los originales y de tus proyectos. Una captura puede incluir otras aplicaciones, avisos y conversaciones. Revisa los medios antes de compartirlos. Para comunicar un fallo, [abre una incidencia](https://github.com/punkable/booki-pulso/issues) con pasos reproducibles, versión de Windows, GPU y escala de pantalla. Usa medios de ensayo y omite datos privados.
+## Referencias
 
-[Compilación y protocolo](docs/desarrollo.md) · [Arquitectura propuesta](docs/arquitectura.md) · [Identidad visual](assets/brand/Identidad.md) · [Fuentes OFL](ui/fonts/OFL.txt)
+- [NVIDIA Audio Effects](https://docs.nvidia.com/deeplearning/maxine/audio-effects-sdk/index.html)
+- [NVIDIA Video Effects](https://docs.nvidia.com/deeplearning/maxine/vfx-sdk-programming-guide/index.html)
+- [NvCVImage](https://docs.nvidia.com/deeplearning/maxine/nvcvimage-api-guide/index.html)
+- [Licencia del SDK de NVIDIA Maxine](https://developer.nvidia.com/maxine-sdk-license)
+
+Antes de distribuir hay que verificar las condiciones y la atribución de las versiones instaladas. NVIDIA Broadcast y los SDK son productos de NVIDIA. Pulse es un proyecto independiente.

@@ -1,0 +1,19 @@
+"""Only the process protocol and no-SDK paths run on hosted CI."""
+import os
+from pathlib import Path
+import subprocess
+
+assert os.getenv("RUNNER_ENVIRONMENT") == "github-hosted"
+exe = Path("target/release/booki-pulse.exe").resolve()
+def invoke(*args):
+    child = subprocess.run([exe, *args], capture_output=True, timeout=10)
+    assert not child.stderr
+    return child.returncode, child.stdout.decode("ascii").strip().splitlines()
+assert invoke("--booki-protocol") == (0, ["booki-pulse 2 0.2.0-alpha.1"])
+assert invoke("--primary") == (1, ["ERROR USAGE"])
+status, lines = invoke("--check")
+assert status == 0 and lines[0] == "AFX MISSING VFX MISSING"
+for fx in ("mic", "blur", "green"):
+    status, lines = invoke("--probe", fx)
+    assert status == 1 and lines[-1] == "ERROR MISSING"
+print("Protocol and missing engines verified without using camera or mic.")

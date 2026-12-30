@@ -1,8 +1,13 @@
 [workspace]
-members = ["media", "pulso", "estudio"]
+members = ["pulse"]
+exclude = ["legacy"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "0.1.1"
+version = "0.2.0-alpha.1"
 publish = false
+
+[profile.release]
+lto = "thin"
+strip = true
