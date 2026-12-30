@@ -1,6 +1,17 @@
 # Pulse · Booki
 
-Prototipo de efectos locales con tecnología NVIDIA Maxine para Windows 11 x64 y GeForce RTX 40. Esta rama permite probar el motor con señales sintéticas. Aún no crea una cámara ni un micrófono virtual. No hace falta entregar el directorio de NVIDIA Broadcast, una grabación ni un registro de tu PC.
+Complemento experimental de voz y cámara para Windows 11 x64. El prototipo de voz usa NVIDIA Audio Effects en GeForce RTX 40. La [prueba de cámara local](lab/README.md) usa Windows ML en CPU. Ninguna de las dos rutas necesita la aplicación NVIDIA Broadcast. La cámara virtual para videollamadas sigue pendiente.
+
+## En la vista previa de Booki
+
+La integración se prueba en la [rama de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx) con un ejecutable de Pulse verificado. El canal estable aún no incluye esta pantalla.
+
+1. Abre **Ajustes → Pulse** y elige el micrófono de Windows, el de comunicaciones o una entrada concreta. La elección se guarda solo para Pulse. Comprueba el nombre que figura debajo del selector. Si desconectas un dispositivo, actualiza la lista antes de usar otro.
+2. **Probar 3 s** mide el pico de entrada y avisa si hay silencio o saturación. La prueba usa el micrófono, sin guardar ni reproducir audio. Ajusta la supresión de ruido en el selector.
+3. Para enviar voz a otra aplicación, revisa Audio Effects y, después, VB-CABLE. Una instalación requiere confirmación y permisos de Windows. Revisa los [efectos sobre tus dispositivos de sonido](setup/README.md) antes de aceptar.
+4. Confirma **Enviar voz filtrada** solo cuando quieras compartir audio. Selecciona **CABLE Output** en la aplicación receptora. Puedes detener la transmisión en Pulse. El cable es compartido y cualquier aplicación que lo escuche puede recibir tu voz. Si falla el filtro, Pulse deja de transmitir. No garantiza silencio de otras aplicaciones que envíen audio al mismo cable.
+
+La integración de audio en vivo necesita validación en una RTX física. Las pruebas automatizadas comprueban los paquetes, el protocolo y la interfaz. No ejecutan los instaladores ni abren sensores.
 
 ## Probar los motores
 
@@ -41,13 +52,13 @@ El diagnóstico `--check` muestra si encuentra el archivo del puente oficial de 
 
 ### Experimento opcional de desarrollo
 
-La prueba de audio real queda fuera del binario normal y de Booki. Solo si ya dispones de [VB-CABLE](https://vb-audio.com/Cable/) y Audio Effects, puedes compilar desde el código con `cargo run --locked --release --features vb-cable -- --live-mic`. No instala ni distribuye controladores. Revisa la entrada que muestra la consola local. Solo tras escribir `PULSE` se abre ese dispositivo y se dirige la voz procesada a CABLE Input. Cualquier aplicación que escuche CABLE Output podrá recibirla. Pulsa Intro para terminar. Si se produce un error, la prueba termina sin enviar voz sin filtrar. El experimento requiere el dispositivo estándar o un alias reconocido, no se reconecta automáticamente y aún requiere validación en una RTX física.
+La transmisión queda fuera de la compilación por defecto. La vista previa de Booki usa la característica opcional `vb-cable`. El comando `--local-inputs` muestra nombres de dispositivos en este equipo. No compartas ese listado. Solo si ya dispones de [VB-CABLE](https://vb-audio.com/Cable/) y Audio Effects, puedes compilar desde el código con `cargo run --locked --release --features vb-cable -- --live-mic`. No instala ni distribuye controladores. Revisa la entrada que muestra la consola local. Solo tras escribir `PULSE` se abre ese dispositivo y se dirige la voz procesada a CABLE Input. Cualquier aplicación que escuche CABLE Output podrá recibirla. Pulsa Intro para terminar. Si se produce un error, la prueba termina sin enviar voz sin filtrar. El experimento requiere el dispositivo estándar o un alias reconocido, no se reconecta automáticamente y aún requiere validación en una RTX física.
 
 ### Preparación del micrófono en Windows 11 x64
 
 El motor NVIDIA Audio Effects funciona por separado de la aplicación Broadcast. Para entregar su salida a otras aplicaciones estamos evaluando **VB-CABLE estándar**, de [VB-Audio](https://www.vb-cable.com/). VB-CABLE es donationware. Se agradecen todas las contribuciones y se puede [donar o adquirir una licencia](https://vb-audio.com/Services/licensing.htm). La cámara no necesita este controlador de audio.
 
-El [manual de VB-CABLE, página 6](https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf) y el INF de Pack 46 describen tres dispositivos para un cable. El programa receptor debe elegir **CABLE Output** como micrófono. Pulse envía audio a **CABLE Input** y no utiliza **CABLE In 16 Ch**. VB-CABLE es compartido. Otra aplicación también podría enviar sonido al cable. No ofrece una entrada exclusiva ni cambia de nombre a Pulse. Windows puede elegir el cable como predeterminado al instalarlo. El fabricante requiere reiniciar después de instalar o desinstalar.
+El [manual de VB-CABLE, página 6](https://vb-audio.com/Cable/VBCABLE_ReferenceManual.pdf) y el INF de Pack 46 describen tres dispositivos para un cable. El programa receptor debe elegir **CABLE Output** como micrófono. Pulse envía audio a **CABLE Input** y no utiliza **CABLE In 16 Ch**. VB-CABLE es compartido. Otra aplicación también podría enviar sonido al cable. No ofrece una entrada exclusiva. El nombre de Windows se puede personalizar desde las opciones avanzadas. Windows puede elegir el cable como predeterminado al instalarlo. El fabricante requiere reiniciar después de instalar o desinstalar.
 
 El comando de solo lectura `--audio-plan` consulta las instancias de audio, incluso las desconectadas o deshabilitadas, y los dispositivos de audio activos. Solo muestra estados y cantidades del cable estándar. No guarda identificadores ni abre el micrófono.
 

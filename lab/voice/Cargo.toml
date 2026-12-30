@@ -1,0 +1,16 @@
+[workspace]
+
+[package]
+name = "pulse-voice-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+deep-filter-rt = "=0.2.1"
+ndarray = "0.17"
+nnnoiseless = { version = "0.5.2", default-features = false }
+
+[profile.release]
+opt-level = 2
+codegen-units = 64
