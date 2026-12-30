@@ -30,7 +30,7 @@ fn evaluate(
     let mut processed = vec![0.; signal.len() + delay];
     let mut times = Vec::new();
     let silence = [0.; HOP];
-    for (i, dst) in processed.chunks_exact_mut(HOP).enumerate() {
+    for (i, dst) in processed.as_chunks_mut::<HOP>().0.iter_mut().enumerate() {
         let src = signal.get(i * HOP..(i + 1) * HOP).unwrap_or(&silence);
         let now = Instant::now();
         apply(src, dst)?;
