@@ -171,6 +171,7 @@ struct Panel {
     setup: Option<Job>,
     installed: bool,
     legacy_camera: bool,
+    physical_blur: Arc<std::sync::OnceLock<Option<bool>>>,
     status: Arc<AtomicU32>,
     receiver_rate: Arc<AtomicU32>,
     fill: Arc<AtomicBool>,
@@ -350,6 +351,7 @@ impl Panel {
             share: None,
             setup: None,
             installed: registered.is_some(),
+            physical_blur: Arc::default(),
             legacy_camera: registered == Some(30),
             status: Arc::new(AtomicU32::new(0)),
             receiver_rate: Arc::new(AtomicU32::new(0)),
@@ -610,7 +612,7 @@ impl Panel {
             return;
         }
         let question = if private {
-            "Pulse aparecerá en Windows con una imagen negra. La webcam seguirá apagada. Abre WhatsApp después y elige Pulse antes de compartir vídeo. ¿Preparar la cámara?"
+            "La cámara virtual enviará negro y la webcam seguirá apagada. Algunas aplicaciones solo muestran la cámara física. En ese caso, abre Dispositivos para ver otras opciones. ¿Preparar la cámara?"
         } else {
             "Las aplicaciones de tu sesión podrán ver la imagen filtrada. El recorte puede mostrar parte del fondo. ¿Compartir vídeo?"
         };
@@ -666,7 +668,7 @@ impl Panel {
                 self.notice = if failed {
                     "Cambio cancelado o sin permiso. Usa una cuenta administradora de Windows 11."
                 } else if self.installed {
-                    "Para WhatsApp, pulsa «Preparar para llamadas» antes de abrir la aplicación."
+                    "Si WhatsApp solo muestra la webcam, consulta Dispositivos antes de compartir."
                 } else {
                     "Cámara virtual retirada. La vista previa sigue disponible."
                 }
@@ -705,7 +707,9 @@ impl Panel {
             return;
         };
         let light = self.fill.clone();
+        self.physical_blur = Arc::default();
         let options = camera::Options {
+            physical_blur: self.physical_blur.clone(),
             fast: index(hwnd, RATE) == 1,
             receiver: self.receiver_rate.clone(),
             camera: camera.clone(),
@@ -1014,11 +1018,50 @@ unsafe fn voice_help(hwnd: HWND) {
         );
     }
 }
-unsafe fn sound_menu(
+unsafe fn camera_settings(hwnd: HWND, id: Option<&str>, active: bool, blur: Option<bool>) {
+    let report = match blur {
+        Some(true) => "Al encenderla, la cámara indicaba que su desenfoque estaba activo.",
+        Some(false) => "La cámara admite desenfoque propio. Estaba desactivado al encenderla.",
+        None => "En Windows, busca Efectos de estudio o las opciones del fabricante.",
+    };
+    let stop = if active {
+        "Apaga la cámara en Pulse antes de usar la webcam en WhatsApp. "
+    } else {
+        ""
+    };
+    let text = format!(
+        "Si WhatsApp solo ofrece la webcam original, no recibe los efectos de Pulse. {report}\n\n{stop}Activa el desenfoque en Windows si está disponible. Puede afectar a otras aplicaciones. Comprueba el fondo antes de iniciar el vídeo. Sin esa opción, la webcam puede mostrar tu entorno.\n\n¿Abrir los ajustes de cámara de Windows? Pueden encender la vista previa."
+    );
+    if !confirm(hwnd, &text) {
+        return;
+    }
+    use windows_sys::Win32::UI::Shell::ShellExecuteW;
+    let uri = booki_pulse::system_camera::settings(id);
+    if ShellExecuteW(
+        hwnd,
+        wide("open").as_ptr(),
+        wide(&uri).as_ptr(),
+        null(),
+        null(),
+        SW_SHOWNORMAL,
+    ) as isize
+        <= 32
+    {
+        MessageBoxW(
+            hwnd,
+            wide("Abre Configuración → Bluetooth y dispositivos → Cámaras.").as_ptr(),
+            wide("Pulse").as_ptr(),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+unsafe fn device_menu(
     hwnd: HWND,
     route: Option<booki_pulse::cable::Route>,
     extra: bool,
     remove: bool,
+    physical: (Option<String>, bool, Option<bool>),
 ) {
     use booki_pulse::cable::Route;
     let m = CreatePopupMenu();
@@ -1033,10 +1076,12 @@ unsafe fn sound_menu(
             wide(label).as_ptr(),
         );
     };
+    add(7, "WhatsApp solo muestra mi webcam…");
+    add(8, "Permisos de cámara de Windows…");
     if remove {
         add(5, "Quitar cámara virtual Pulse…");
-        AppendMenuW(m, MF_SEPARATOR, 0, null());
     }
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
     match route {
         Some(Route::Ready) => {
             add(1, "Renombrar el micrófono para llamadas…");
@@ -1063,6 +1108,18 @@ unsafe fn sound_menu(
     );
     DestroyMenu(m);
     let mode = match choice {
+        7 => return camera_settings(hwnd, physical.0.as_deref(), physical.1, physical.2),
+        8 => {
+            windows_sys::Win32::UI::Shell::ShellExecuteW(
+                hwnd,
+                wide("open").as_ptr(),
+                wide("ms-settings:privacy-webcam").as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            );
+            return;
+        }
         5 => {
             PostMessageW(hwnd, WM_COMMAND, REMOVE as usize, 0);
             return;
@@ -1108,12 +1165,24 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
                             p.devices.route,
                             p.devices.extra,
                             p.installed && p.share.is_none() && p.setup.is_none(),
+                            (
+                                p.devices
+                                    .cameras
+                                    .get(index(hwnd, CAM))
+                                    .map(|(_, id)| id.clone()),
+                                p.cam.is_some(),
+                                if p.cam.is_some() {
+                                    p.physical_blur.get().copied().flatten()
+                                } else {
+                                    None
+                                },
+                            ),
                         )
                     })
                 })
             });
-            if let Some((route, extra, remove)) = state {
-                sound_menu(hwnd, route, extra, remove);
+            if let Some((route, extra, remove, physical)) = state {
+                device_menu(hwnd, route, extra, remove, physical);
             }
             0
         }

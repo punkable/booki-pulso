@@ -287,3 +287,6 @@ pub mod demand;
 
 #[cfg(feature = "live")]
 pub mod motion;
+
+#[cfg(feature = "live")]
+pub mod system_camera;

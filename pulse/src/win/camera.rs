@@ -332,7 +332,40 @@ impl Reader {
         )))
     }
 }
+// Query once on the already-open stream. No additional camera or controls are opened.
+fn device_blur(capture: &MediaCapture) -> Option<bool> {
+    use windows::{
+        Foundation::IPropertyValue, Media::Devices::VideoDeviceControllerGetDevicePropertyStatus,
+        Win32::Media::KernelStreaming::*,
+    };
+    let mut request = [0u8; 24];
+    let guid = KSPROPERTYSETID_ExtendedCameraControl;
+    request[..4].copy_from_slice(&guid.data1.to_le_bytes());
+    request[4..6].copy_from_slice(&guid.data2.to_le_bytes());
+    request[6..8].copy_from_slice(&guid.data3.to_le_bytes());
+    request[8..16].copy_from_slice(&guid.data4);
+    request[16..20].copy_from_slice(
+        &KSPROPERTY_CAMERACONTROL_EXTENDED_BACKGROUNDSEGMENTATION
+            .0
+            .to_le_bytes(),
+    );
+    request[20..].copy_from_slice(&KSPROPERTY_TYPE_GET.to_le_bytes());
+    let result = capture
+        .VideoDeviceController()
+        .ok()?
+        .GetDevicePropertyByExtendedId(&request, None)
+        .ok()?;
+    if result.Status().ok()? != VideoDeviceControllerGetDevicePropertyStatus::Success {
+        return None;
+    }
+    let value = result.Value().ok()?.cast::<IPropertyValue>().ok()?;
+    let mut bytes = windows::core::Array::new();
+    value.GetUInt8Array(&mut bytes).ok()?;
+    booki_pulse::system_camera::blur(&bytes)
+}
+
 pub struct Options {
+    pub physical_blur: std::sync::Arc<std::sync::OnceLock<Option<bool>>>,
     pub camera: String,
     pub fast: bool,
     pub receiver: std::sync::Arc<std::sync::atomic::AtomicU32>,
@@ -387,6 +420,9 @@ fn session(
         return Ok(());
     }
     let reader = Reader::open(&options.camera, options.fast).map_err(|_| Issue::Device)?;
+    options
+        .physical_blur
+        .get_or_init(|| device_blur(&reader._capture.0));
     let mut last = Instant::now();
     let mut engine = None;
     let mut frame = RgbImage::default();

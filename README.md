@@ -1,10 +1,10 @@
 # Pulse · por Booki
 
-Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windows 11 x64. Esta rama es una prueba en Rust. Puedes usar los dos efectos sin NVIDIA Broadcast, sin cuenta de NVIDIA y sin instalar controladores para la vista previa.
+Cámara con fondo difuso o verde y micrófono con reducción de ruido para Windows 11 x64. Pulse 1.0.0 está escrito en Rust. Puedes usar los dos efectos sin NVIDIA Broadcast, sin cuenta de NVIDIA y sin instalar controladores para la vista previa.
 
 ## Probar una llamada en privado
 
-1. Abre **booki-pulse.exe** de **Pulse Ligero**, la opción inicial. La cámara y el micrófono empiezan apagados. También puedes abrir Pulse desde el dock en la [rama de integración de Booki](https://github.com/punkable/booki/tree/feature/pulse-rtx). La versión estable del dock todavía no incluye este panel.
+1. En **Booki 3.1 → Ajustes → Complementos** activa Pulse y abre su pestaña para descargar el motor ligero. También puedes [descargar Pulse 1.0.0](https://github.com/punkable/booki-pulso/releases/tag/pulse-v1.0.0) y abrir **booki-pulse.exe** por separado. Utiliza una sola copia a la vez. Los sensores empiezan apagados.
 2. Selecciona la cámara y pulsa **Encender cámara**. Cambia entre **Difuso suave**, **Difuso intenso** y **Fondo verde** durante la prueba. La primera vez necesitas conexión para descargar el modelo que elijas. Si cambias de modelo o de procesador, apaga primero la cámara.
 3. Elige un micrófono. Con **Solo niveles** y **Probar micrófono** verás la entrada y la voz filtrada. Para oírte, detén la prueba, selecciona tus auriculares en **Destino de la voz** y pulsa **Escuchar mi voz**. La escucha comienza con volumen atenuado para reducir el riesgo de acople.
 4. En Booki, **Medir voz · 3 s** comprueba si el micrófono recibe señal. **Abrir Pulse** permite comparar en directo. Los ajustes de entrada y filtro de Booki se usan como preferencias iniciales. Los cambios dentro del panel duran esa sesión.
@@ -26,28 +26,30 @@ El programa solo publica resultados procesados al compartir. Si el filtro falla,
 
 ## Si WhatsApp solo muestra la webcam física
 
-La prueba de cámara de esta rama incluye **Preparar para llamadas**. La [primera descarga de voz avanzada](https://github.com/punkable/booki-pulso/releases/tag/pulse-voice-preview-1) y la integración del dock que la usa son anteriores a esta función.
+**Preparar para llamadas** crea la cámara virtual con salida negra para que las aplicaciones puedan enumerarla. Cada aplicación decide qué cámaras ofrece. Que Windows detecte Pulse no garantiza que aparezca en WhatsApp.
 
-1. Cierra WhatsApp por completo. En Pulse deja la webcam apagada. Si aparece **Activar cámara virtual**, acepta el registro de Windows una vez.
-2. Pulsa **Preparar para llamadas**. Windows puede enumerar la cámara virtual con salida negra. La webcam y el micrófono siguen apagados. Si Pulse confirma que Windows la detecta, abre WhatsApp y busca **Pulse** en sus opciones de cámara. Una aplicación puede guardar la lista o filtrar dispositivos.
-3. Comprueba que elegiste Pulse antes de activar el vídeo de la llamada. Pulsa **Encender cámara** en Pulse y comprueba el recorte en privado. Solo al confirmar **Compartir cámara Pulse** se autoriza la imagen procesada.
-4. Si falta Pulse, deja el vídeo de la llamada apagado. Comprueba el permiso de cámara de WhatsApp en Windows, vuelve a abrir la aplicación y prueba el selector de otra aplicación. **Retirar cámara de la lista** cierra la preparación. **Dejar de compartir** termina la salida activa. En ambos casos comprueba qué dispositivo selecciona después la aplicación receptora.
+1. Si ves **Pulse** en la aplicación, elígela. Enciende la webcam desde Pulse, comprueba el recorte en privado y confirma **Compartir cámara Pulse**.
+2. Si solo aparece la webcam física, deja el vídeo de la llamada apagado y abre **Dispositivos → WhatsApp solo muestra mi webcam…**. Si encendiste antes la vista privada, Pulse consulta al controlador si admite desenfoque y muestra el estado que tenía al abrirse. La consulta no cambia el controlador.
+3. Apaga la cámara en Pulse para liberarla. Abre los ajustes de la cámara seleccionada desde el mismo menú. Si Windows ofrece **Efectos de estudio → Desenfoque del fondo**, actívalo y comprueba la imagen. Este ajuste puede afectar a otras aplicaciones.
+4. Si la cámara carece de ese efecto, prueba los efectos propios de la aplicación o usa una que permita seleccionar Pulse. La webcam física puede mostrar el entorno sin filtrar. El micrófono se elige por separado.
+
+[Microsoft documenta](https://learn.microsoft.com/windows/ai/studio-effects/) qué equipos admiten los efectos del sistema y por qué solo el usuario puede cambiar sus valores predeterminados. Una GPU RTX por sí sola no garantiza que estén disponibles.
 
 ## Fluidez y luz
 
 - **30 fps** es la opción inicial. **60 fps** intenta seleccionar 720p a 60 o 59,94 fps antes de abrir la webcam. Requiere control exclusivo para cambiar el formato. Si falla el intento se abre la misma cámara en modo compartido. Para cambiar la velocidad apaga primero la cámara.
 - La insignia de GPU o CPU cuenta fotogramas procesados por segundo. **Webcam** indica el formato que declara Windows y **Salida** el que solicita el receptor. Si ves 30 en Salida, la llamada usa ese formato aunque el panel procese más imágenes. El efecto **Luz +** aclara los tonos medios de la imagen resultante en directo y conserva el verde puro.
-- Las dos bibliotecas de prueba anteriores siguen funcionando a 30 fps. Para probar la nueva salida de 60 cierra las aplicaciones que la usen, ve a **Dispositivos → Quitar cámara virtual Pulse** y activa la cámara con esta compilación. Usa una sola versión por equipo durante la prueba. Si solo quieres probar el panel, conserva tu instalación actual.
+- Las bibliotecas de las dos primeras pruebas siguen funcionando a 30 fps. Para probar la nueva salida de 60 cierra las aplicaciones que la usen, ve a **Dispositivos → Quitar cámara virtual Pulse** y activa la cámara con esta compilación. Usa una sola versión por equipo durante la prueba. Si solo quieres probar el panel, conserva tu instalación actual.
 
 ## Durante la llamada
 
 - Si minimizas Pulse sin aplicaciones leyendo la cámara, a los dos segundos se libera la webcam. Restaurar el panel o abrir la cámara virtual previamente compartida reactiva la captura. Para impedir que una aplicación la reactive, pulsa **Dejar de compartir**. El micrófono continúa según tu selección.
-- En la rama de integración, el widget de Booki recupera su ventana de Pulse al volver a pulsarlo. Al actualizar la lista se conserva la selección de cámara y micrófono durante la sesión. Si falta un dispositivo elegido, selecciona otro explícitamente.
+- En Booki 3.1, el widget de Booki recupera su ventana de Pulse al volver a pulsarlo. Al actualizar la lista se conserva la selección de cámara y micrófono durante la sesión. Si falta un dispositivo elegido, selecciona otro explícitamente.
 - En **Solo niveles**, habla durante unos segundos. La prueba te avisa si no hay señal, si es baja o si está cerca de saturar. **Ligera** incluye el filtro local de llamadas. La compilación completa añade **Equilibrada** e **Intensa**.
 
 ### Voz avanzada desde Booki
 
-En la rama de integración, abre **Ajustes → Pulse**. La voz ligera y la cámara funcionan sin el paquete avanzado. Para añadir los perfiles Equilibrada e Intensa, descarga **Voz avanzada** y elige el perfil antes de abrir el panel o de iniciar la voz desde el dock. El paquete contiene un ejecutable completo con los pesos de DeepFilterNet3. Booki usa un solo motor por sesión. Si eliges Ligera, arranca el ejecutable pequeño. Para probar los perfiles directamente puedes abrir la versión completa por separado con Booki cerrado.
+En Booki 3.1, abre **Ajustes → Pulse**. La voz ligera y la cámara funcionan sin el paquete avanzado. Para añadir los perfiles Equilibrada e Intensa, descarga **Voz avanzada** y elige el perfil antes de abrir el panel o de iniciar la voz desde el dock. El paquete contiene un ejecutable completo con los pesos de DeepFilterNet3. Booki usa un solo motor por sesión. Si eliges Ligera, arranca el ejecutable pequeño. Para probar los perfiles directamente puedes abrir la versión completa por separado con Booki cerrado.
 
 En **Destino de la voz**, la primera opción deja los niveles en privado. La segunda, **Enviar a llamadas**, agrupa la conexión de VB-CABLE. Las demás permiten escucharte. En la aplicación de llamadas selecciona el micrófono indicado por Pulse y conserva tus auriculares habituales. Si la voz se oye metálica, prueba a desactivar el segundo filtro de ruido en la aplicación de llamadas.
 
@@ -58,7 +60,7 @@ Consulta las [mediciones y pruebas de consumo](lab/efficiency.md).
 - **Modelo · Ligero** usa [Selfie Segmentation](https://github.com/royshil/obs-backgroundremoval/tree/132e15f147504f1a07b632806c1073e368065fb6/data/models) de unos 437 KiB. **Modelo · Detallado** usa [MODNet](https://huggingface.co/Xenova/modnet) de unos 25 MiB. Cada modelo se descarga bajo demanda desde su origen y se comprueba por tamaño y SHA-256. Solo los modelos se guardan en `%LOCALAPPDATA%\Booki\Pulse\models\v1`.
 - **GPU automática** pide a Windows ML una GPU DirectX para la segmentación. Se comprueba el adaptador y se intenta CPU si falla. La insignia muestra la ruta seleccionada y los fotogramas procesados por segundo. La composición del fondo se ejecuta en CPU. Se solicita vídeo de hasta 1280 × 720 a 30 o hasta 60 fps y se conserva el último resultado disponible.
 - **Ligera** usa [RNNoise en Rust](https://github.com/jneem/nnnoiseless). **Equilibrada** e **Intensa** usan [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) con atenuación limitada a 9 dB o estándar. Los perfiles locales funcionan en CPU a 48 kHz. La versión completa incluye sus pesos. NVIDIA Audio Effects es una alternativa opcional si está instalado.
-- Pulse procesa las muestras en memoria. No graba a disco ni envía imágenes, audio o nombres de dispositivo al descargar modelos. El servidor que entrega un modelo recibe una solicitud HTTPS normal. La versión de prueba no modifica proyectos ni grabaciones de Pulso o Estudio. El código anterior se conserva en [legacy](legacy/README.md).
+- Pulse procesa las muestras en memoria. No graba a disco ni envía imágenes, audio o nombres de dispositivo al descargar modelos. El servidor que entrega un modelo recibe una solicitud HTTPS normal. Pulse no modifica proyectos ni grabaciones de Pulso o Estudio. El código anterior se conserva en [legacy](legacy/README.md).
 
 ## Compilar en Windows
 

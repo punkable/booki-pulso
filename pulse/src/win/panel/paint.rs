@@ -666,22 +666,22 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                 match p.share_state {
                     1 => "Acepta el permiso de Windows para completar el cambio.",
                     13 => {
-                        "Windows detecta Pulse. Abre WhatsApp, elige Pulse y enciende la cámara aquí."
+                        "Windows detecta Pulse. Si WhatsApp solo muestra la webcam, abre Dispositivos."
                     }
                     10 => {
-                        "Salida negra. Si Pulse no aparece, cierra WhatsApp por completo y vuelve a abrirlo."
+                        "Salida en negro. Si falta Pulse en la llamada, abre Dispositivos para ver las opciones."
                     }
                     11 => {
                         "Tu imagen sigue privada. Comprueba que elegiste Pulse en la llamada y pulsa Compartir."
                     }
                     12 if p.notice.is_empty() => {
-                        "Para WhatsApp, prepara la cámara antes de abrir la aplicación. La salida empezará en negro."
+                        "¿WhatsApp solo muestra la webcam? Abre Dispositivos para ver los efectos de Windows."
                     }
                     _ if fast && p.legacy_camera => {
                         "Salida antigua de 30 fps. Para usar 60, quita la cámara en Dispositivos y actívala de nuevo."
                     }
                     4 => {
-                        "En tu videollamada, elige «Pulse» como cámara. Si no aparece, vuelve a abrir la app."
+                        "Elige Pulse en la llamada. Si solo ves tu webcam, consulta Dispositivos antes de usarla."
                     }
                     5 => {
                         "Una aplicación está usando la cámara Pulse. El micrófono se comparte por separado."

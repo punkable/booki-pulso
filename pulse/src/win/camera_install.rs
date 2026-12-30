@@ -41,7 +41,9 @@ fn plain(path: &Path, dir: bool) -> bool {
 fn verified(path: &Path) -> bool {
     plain(path, false) && fs::read(path).is_ok_and(|b| b == DLL)
 }
-const PREVIOUS: [&str; 2] = [
+const CALLS: &str = "9c3549dc98e416000b1229146f088d0c0a090eaae66e438f9ae0ca1a01856326";
+const PREVIOUS: [&str; 3] = [
+    CALLS,
     "31bf136f79c3a68058790f83972852e56f8a1243145393d31f00bce2335471df",
     "f9a1f454eb50e1c5d9d852ba83222af5437020d4ab91b14382de663d022e2174",
 ];
@@ -62,14 +64,28 @@ fn registered() -> Option<PathBuf> {
         .find(|hash| folder.join(format!("PulseCamera-{hash}.dll")).to_str() == Some(&name))?;
     let old = folder.join(format!("PulseCamera-{previous}.dll"));
     let meta = fs::symlink_metadata(&old).ok()?;
-    if !meta.is_file() || meta.file_attributes() & 0x400 != 0 || meta.len() != 1_059_840 {
+    if !meta.is_file()
+        || meta.file_attributes() & 0x400 != 0
+        || meta.len()
+            != if previous == CALLS {
+                1_060_352
+            } else {
+                1_059_840
+            }
+    {
         return None;
     }
     (format!("{:x}", Sha256::digest(fs::read(&old).ok()?)) == previous).then_some(old)
 }
 pub fn registered_rate() -> Option<u32> {
     let current = location().ok()?;
-    registered().map(|path| if current == path { 60 } else { 30 })
+    registered().map(|path| {
+        if current == path || path.ends_with(format!("PulseCamera-{CALLS}.dll")) {
+            60
+        } else {
+            30
+        }
+    })
 }
 pub fn installed() -> bool {
     registered().is_some()
