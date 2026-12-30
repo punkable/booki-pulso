@@ -39,7 +39,9 @@ const REFRESH: i32 = 112;
 const CABLE: i32 = 113;
 const REMOVE: i32 = 118;
 const SHARE: i32 = 114;
-const CAM_CONTROLS: [i32; 3] = [CAM, QUALITY, GPU];
+const RATE: i32 = 119;
+const LIGHT: i32 = 120;
+const CAM_CONTROLS: [i32; 4] = [CAM, QUALITY, GPU, RATE];
 const MIC_CONTROLS: [i32; 3] = [MIC, ENGINE, DEST];
 const BG: u32 = 0x202020;
 const CARD: u32 = 0x292929;
@@ -74,12 +76,16 @@ impl Sources {
 }
 pub(super) struct Frames {
     pub(super) latest: Mutex<Picture>,
+    pub(super) consent: AtomicBool,
+    pub(super) listed: AtomicBool,
     pub(super) changed: std::sync::Condvar,
 }
 impl Frames {
     fn new() -> Self {
         Self {
             latest: Mutex::new(Picture::new()),
+            consent: AtomicBool::new(false),
+            listed: AtomicBool::new(false),
             changed: std::sync::Condvar::new(),
         }
     }
@@ -99,6 +105,7 @@ pub(super) struct Picture {
     gpu: bool,
     pub(super) updated: Instant,
     fps: u32,
+    nominal: u32,
 }
 impl Picture {
     fn new() -> Self {
@@ -109,9 +116,10 @@ impl Picture {
             gpu: false,
             updated: Instant::now(),
             fps: 0,
+            nominal: 0,
         }
     }
-    fn update(&mut self, rgb: &RgbImage, gpu: bool) {
+    fn update(&mut self, rgb: &RgbImage, gpu: bool, light: bool) {
         self.w = rgb.width() as i32;
         self.h = rgb.height() as i32;
         // Rotate two buffers in the common case. If a slow reader still
@@ -121,9 +129,7 @@ impl Picture {
         }
         let target = Arc::get_mut(&mut self.pixels).unwrap();
         target.resize((self.w * self.h * 4) as usize, 0);
-        for (out, p) in target.as_chunks_mut::<4>().0.iter_mut().zip(rgb.pixels()) {
-            *out = [p[2], p[1], p[0], 255];
-        }
+        booki_pulse::motion::bgra(rgb.as_raw(), target, light);
         self.gpu = gpu;
         self.updated = Instant::now();
     }
@@ -164,7 +170,10 @@ struct Panel {
     share: Option<Job>,
     setup: Option<Job>,
     installed: bool,
+    legacy_camera: bool,
     status: Arc<AtomicU32>,
+    receiver_rate: Arc<AtomicU32>,
+    fill: Arc<AtomicBool>,
     visible: Arc<AtomicBool>,
     drawn: Option<Instant>,
     share_state: u32,
@@ -299,10 +308,12 @@ const BUTTONS: &[(i32, i32, i32, i32, i32, &str)] = &[
     (QUALITY, 266, 21, 192, 40, "Modelo"),
     (GPU, 466, 21, 156, 40, "Procesamiento"),
     (REFRESH, 824, 21, 152, 40, "Actualizar lista"),
-    (CAM, 232, 101, 348, 40, "Cámara"),
-    (SOFT, 44, 493, 176, 39, "Difuso suave"),
-    (STRONG, 224, 493, 176, 39, "Difuso intenso"),
-    (GREEN, 404, 493, 176, 39, "Fondo verde"),
+    (CAM, 204, 101, 256, 40, "Cámara"),
+    (RATE, 468, 101, 112, 40, "Velocidad"),
+    (SOFT, 44, 493, 142, 39, "Difuso suave"),
+    (STRONG, 190, 493, 149, 39, "Difuso intenso"),
+    (GREEN, 343, 493, 136, 39, "Fondo verde"),
+    (LIGHT, 483, 493, 97, 39, "Luz +"),
     (VIDEO, 44, 551, 220, 45, "Encender cámara"),
     (SHARE, 274, 551, 306, 45, "Activar cámara virtual"),
     (MIC, 636, 154, 320, 40, "Micrófono"),
@@ -313,6 +324,11 @@ const BUTTONS: &[(i32, i32, i32, i32, i32, &str)] = &[
 ];
 impl Panel {
     unsafe fn new(hwnd: HWND, fixture: bool) -> Self {
+        let registered = if fixture {
+            None
+        } else {
+            super::camera_install::registered_rate()
+        };
         let mut p = Self {
             hwnd,
             devices: Sources {
@@ -333,8 +349,11 @@ impl Panel {
             cam: None,
             share: None,
             setup: None,
-            installed: !fixture && super::camera_install::installed(),
+            installed: registered.is_some(),
+            legacy_camera: registered == Some(30),
             status: Arc::new(AtomicU32::new(0)),
+            receiver_rate: Arc::new(AtomicU32::new(0)),
+            fill: Arc::new(AtomicBool::new(false)),
             visible: Arc::new(AtomicBool::new(true)),
             drawn: None,
             share_state: u32::MAX,
@@ -365,6 +384,7 @@ impl Panel {
                 SetWindowLongPtrW(item, GWLP_USERDATA, (id == SOFT) as isize);
             }
         }
+        options(hwnd, RATE, &["30 fps", "60 fps"], 0);
         options(hwnd, QUALITY, &["Modelo · Ligero", "Modelo · Detallado"], 0);
         options(hwnd, GPU, &["GPU automática", "Solo CPU"], 0);
         let mut filters = vec!["Ligera · llamadas"];
@@ -489,13 +509,24 @@ impl Panel {
         {
             2
         } else if self.share.is_some() {
-            3 + self.status.load(Ordering::Acquire)
+            let status = self.status.load(Ordering::Acquire);
+            if status == 0 || self.frame.consent.load(Ordering::Acquire) {
+                3 + status
+            } else if self.ready() {
+                11
+            } else if self.frame.listed.load(Ordering::Acquire) {
+                13
+            } else {
+                10
+            }
         } else if !super::camera_install::bundled() {
             6
         } else if !self.installed {
             7
         } else if self.ready() {
             8
+        } else if self.cam.is_none() {
+            12
         } else {
             9
         };
@@ -510,10 +541,16 @@ impl Panel {
             4 | 5 => "Dejar de compartir",
             6 => "Solo vista previa",
             7 => "Activar cámara virtual",
-            8 => "Compartir cámara Pulse",
+            8 | 11 => "Compartir cámara Pulse",
+            10 | 13 => "Retirar cámara de la lista",
+            12 => "Preparar para llamadas",
             _ => "Cámara virtual lista",
         };
-        enable(self.hwnd, &[SHARE], matches!(state, 3..=5 | 7 | 8));
+        enable(
+            self.hwnd,
+            &[SHARE],
+            matches!(state, 3..=5 | 7 | 8 | 10..=13),
+        );
         mark(self.hwnd, SHARE, matches!(state, 3..=5));
         caption(self.hwnd, SHARE, text);
         InvalidateRect(self.hwnd, null(), 0);
@@ -546,16 +583,18 @@ impl Panel {
         self.notice.clear();
         self.setup = Some(Job::new(move |_| super::camera_install::request(remove)));
         self.share_controls();
-        SetTimer(self.hwnd, 1, 33, None);
+        SetTimer(self.hwnd, 1, self.interval(), None);
     }
     unsafe fn end_share(&mut self) {
         if let Some(job) = &self.share {
-            job.cancel()
+            self.frame.consent.store(false, Ordering::Release);
+            job.cancel();
+            self.frame.changed.notify_one();
         }
         self.share_controls();
     }
     unsafe fn toggle_share(&mut self) {
-        if self.share.is_some() {
+        if self.share.is_some() && self.share_state != 11 {
             self.end_share();
             return;
         }
@@ -563,21 +602,38 @@ impl Panel {
             self.setup_camera(false);
             return;
         }
-        if self.setup.is_some()
-            || !self.ready()
-            || !confirm(
-                self.hwnd,
-                "Las aplicaciones de tu sesión podrán ver la imagen filtrada. El recorte puede mostrar parte del fondo. ¿Compartir vídeo?",
-            )
-        {
+        if self.setup.is_some() {
+            return;
+        }
+        let private = self.cam.is_none();
+        if !private && !self.ready() {
+            return;
+        }
+        let question = if private {
+            "Pulse aparecerá en Windows con una imagen negra. La webcam seguirá apagada. Abre WhatsApp después y elige Pulse antes de compartir vídeo. ¿Preparar la cámara?"
+        } else {
+            "Las aplicaciones de tu sesión podrán ver la imagen filtrada. El recorte puede mostrar parte del fondo. ¿Compartir vídeo?"
+        };
+        if !confirm(self.hwnd, question) {
+            return;
+        }
+        if !private && !self.ready() {
             return;
         }
         self.notice.clear();
+        self.frame.consent.store(!private, Ordering::Release);
+        if self.share.is_some() {
+            self.share_controls();
+            return;
+        }
+        self.frame.listed.store(false, Ordering::Release);
+        SetTimer(self.hwnd, 1, self.interval(), None);
         let picture = self.frame.clone();
         self.status.store(0, Ordering::Release);
         let status = self.status.clone();
+        let rate = self.receiver_rate.clone();
         self.share = Some(Job::new(move |stop| {
-            super::virtual_camera::run(&stop, &status, &picture)
+            super::virtual_camera::run(&stop, &status, &picture, &rate)
         }));
         self.share_controls();
     }
@@ -598,14 +654,19 @@ impl Panel {
             let failed = !job.task.take().unwrap().join().is_ok_and(|r| r.is_ok());
             let cancelled = job.stop.load(Ordering::Acquire);
             if !setup {
+                self.frame.consent.store(false, Ordering::Release);
+                self.frame.listed.store(false, Ordering::Release);
+                self.receiver_rate.store(0, Ordering::Release);
                 self.status.store(0, Ordering::Release);
             }
             if setup {
-                self.installed = super::camera_install::installed();
+                let registered = super::camera_install::registered_rate();
+                self.installed = registered.is_some();
+                self.legacy_camera = registered == Some(30);
                 self.notice = if failed {
                     "Cambio cancelado o sin permiso. Usa una cuenta administradora de Windows 11."
                 } else if self.installed {
-                    "Cámara lista. Enciéndela y pulsa «Compartir cámara Pulse»."
+                    "Para WhatsApp, pulsa «Preparar para llamadas» antes de abrir la aplicación."
                 } else {
                     "Cámara virtual retirada. La vista previa sigue disponible."
                 }
@@ -620,9 +681,9 @@ impl Panel {
     }
     unsafe fn active_controls(&self, camera: bool) {
         let (items, id, title) = if camera {
-            (&CAM_CONTROLS, VIDEO, "Apagar cámara")
+            (&CAM_CONTROLS[..], VIDEO, "Apagar cámara")
         } else {
-            (&MIC_CONTROLS, AUDIO, "Detener micrófono")
+            (&MIC_CONTROLS[..], AUDIO, "Detener micrófono")
         };
         enable(self.hwnd, items, false);
         enable(self.hwnd, &[REFRESH], false);
@@ -643,7 +704,10 @@ impl Panel {
             self.cam_note = "Elige una cámara para continuar.".into();
             return;
         };
+        let light = self.fill.clone();
         let options = camera::Options {
+            fast: index(hwnd, RATE) == 1,
+            receiver: self.receiver_rate.clone(),
             camera: camera.clone(),
             planar: index(hwnd, QUALITY) == 1,
             gpu: index(hwnd, GPU) == 0,
@@ -654,7 +718,7 @@ impl Panel {
         let picture = self.frame.clone();
         self.cam_note = "Preparando el modelo y la cámara…".into();
         self.active_controls(true);
-        SetTimer(hwnd, 1, 33, None);
+        SetTimer(hwnd, 1, if options.fast { 16 } else { 33 }, None);
         self.cam = Some(Job::new(move |stop| {
             let mut frames = 0;
             let mut fps = 0;
@@ -664,7 +728,7 @@ impl Panel {
                 options,
                 || !stop.load(Ordering::Acquire),
                 |event| {
-                    let Some((rgb, gpu, captured)) = event else {
+                    let Some((rgb, gpu, captured, nominal)) = event else {
                         back = Picture::new();
                         picture.swap(&mut Picture::new());
                         start = Instant::now();
@@ -672,8 +736,12 @@ impl Panel {
                         frames = 0;
                         return;
                     };
-                    back.update(rgb, gpu);
+                    back.update(rgb, gpu, light.load(Ordering::Acquire));
+                    back.nominal = nominal;
                     back.updated = captured;
+                    if frames == 0 && fps == 0 {
+                        start = Instant::now();
+                    }
                     frames += 1;
                     if start.elapsed() >= Duration::from_secs(1) {
                         fps = (frames as f32 / start.elapsed().as_secs_f32()).round() as u32;
@@ -747,7 +815,7 @@ impl Panel {
             sink,
         };
         self.active_controls(false);
-        SetTimer(hwnd, 1, 33, None);
+        SetTimer(hwnd, 1, self.interval(), None);
         self.mic_note = note.into();
         for meter in self.meters.iter() {
             meter.store(0, Ordering::Relaxed);
@@ -772,6 +840,15 @@ impl Panel {
             )
         }));
     }
+    unsafe fn interval(&self) -> u32 {
+        if !self.visible.load(Ordering::Acquire) {
+            150
+        } else if self.cam.is_some() && index(self.hwnd, RATE) == 1 {
+            16
+        } else {
+            33
+        }
+    }
     unsafe fn tick(&mut self) {
         for cam in [true, false] {
             let slot = if cam { &mut self.cam } else { &mut self.mic };
@@ -795,12 +872,13 @@ impl Panel {
                 _ => "Micrófono apagado".into(),
             };
             if cam {
+                self.end_share();
                 self.frame = Arc::new(Frames::new());
                 self.cam_note = msg;
                 mark(self.hwnd, VIDEO, false);
-                self.end_share();
 
                 enable(self.hwnd, &CAM_CONTROLS, true);
+                SetTimer(self.hwnd, 1, self.interval(), None);
                 caption(self.hwnd, VIDEO, "Encender cámara");
             } else {
                 self.mic_note = msg;
@@ -818,7 +896,7 @@ impl Panel {
         }
         let visible = IsIconic(self.hwnd) == 0;
         if self.visible.swap(visible, Ordering::AcqRel) != visible {
-            SetTimer(self.hwnd, 1, if visible { 33 } else { 150 }, None);
+            SetTimer(self.hwnd, 1, self.interval(), None);
             if !visible {
                 paint::release_preview();
             } else {
@@ -870,6 +948,18 @@ impl Panel {
             REMOVE => self.setup_camera(true),
             AUDIO => self.toggle_audio(),
             REFRESH => self.refresh(),
+            LIGHT => {
+                let enabled = !self.fill.fetch_xor(true, Ordering::AcqRel);
+                mark(self.hwnd, LIGHT, enabled);
+            }
+            RATE if self.cam.is_none() => {
+                self.cam_note = if index(self.hwnd, RATE) == 1 {
+                    "60 fps si tu webcam lo permite"
+                } else {
+                    "Cámara apagada"
+                }
+                .into();
+            }
             SOFT | STRONG | GREEN => {
                 self.effect.store((id - SOFT) as u32, Ordering::Release);
                 for fx in [SOFT, STRONG, GREEN] {
@@ -1030,7 +1120,7 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
         WM_COMMAND => {
             if w >> 16 == 0 {
                 let id = (w & 65535) as i32;
-                if matches!(id, CAM | QUALITY | GPU | MIC | ENGINE | DEST) {
+                if matches!(id, CAM | QUALITY | GPU | RATE | MIC | ENGINE | DEST) {
                     picker(hwnd, id);
                 }
 
@@ -1248,7 +1338,12 @@ pub fn open(fixture: bool) -> Result<()> {
                         return Err(Issue::Processing);
                     }
                     if !planar && blur.is_some() {
-                        panel.frame.latest.lock().unwrap().update(result, false);
+                        panel
+                            .frame
+                            .latest
+                            .lock()
+                            .unwrap()
+                            .update(result, false, false);
                     }
                 }
             }
@@ -1270,7 +1365,7 @@ pub fn open(fixture: bool) -> Result<()> {
             {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 UpdateWindow(hwnd);
-                for id in [CAM, QUALITY, GPU, MIC, ENGINE, DEST] {
+                for id in [CAM, QUALITY, GPU, RATE, MIC, ENGINE, DEST] {
                     assert_eq!(index(hwnd, id), 0);
                 }
                 screenshot(hwnd, "pulse-live.png")?;

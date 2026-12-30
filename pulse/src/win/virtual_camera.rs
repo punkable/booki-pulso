@@ -24,7 +24,12 @@ impl Drop for Session {
         }
     }
 }
-pub fn run(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()> {
+pub fn run(
+    stop: &AtomicBool,
+    status: &AtomicU32,
+    picture: &Frames,
+    rate: &AtomicU32,
+) -> Result<()> {
     let _apt = Apartment::enter()?;
     if !super::camera_install::installed() {
         return Err(Issue::NotInstalled);
@@ -56,7 +61,10 @@ pub fn run(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()
         .map_err(|_| Issue::Device)?;
         let result =
             if !stop.load(Ordering::Acquire) && camera.Start(None::<&IMFAsyncCallback>).is_ok() {
-                let result = publish(stop, status, picture);
+                // Query by the exact interface ID, never by a localized name.
+                // Do not persist IDs or activate a physical camera here.
+                let id = symbolic_link(&camera);
+                let result = publish(stop, status, picture, rate, id.as_deref());
                 let _ = camera.Stop();
                 result
             } else {
@@ -66,6 +74,31 @@ pub fn run(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()
         result
     }
 }
+fn symbolic_link(camera: &IMFVirtualCamera) -> Option<String> {
+    unsafe {
+        let key = &MF_DEVSOURCE_ATTRIBUTE_SOURCE_TYPE_VIDCAP_SYMBOLIC_LINK;
+        let len = camera.GetStringLength(key).ok()? as usize;
+        if !(1..=4096).contains(&len) {
+            return None;
+        }
+        let mut wide = vec![0; len + 1];
+        camera.GetString(key, &mut wide, None).ok()?;
+        String::from_utf16(&wide[..len]).ok()
+    }
+}
+fn visible(id: &str) -> bool {
+    use windows::Devices::Enumeration::{DeviceClass, DeviceInformation};
+    let Ok(all) = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)
+        .and_then(|job| job.join())
+    else {
+        return false;
+    };
+    (0..all.Size().unwrap_or_default().min(128)).any(|i| {
+        all.GetAt(i)
+            .and_then(|d| d.Id())
+            .is_ok_and(|candidate| candidate.to_string().eq_ignore_ascii_case(id))
+    })
+}
 struct Publisher(Option<Channel>);
 impl Drop for Publisher {
     fn drop(&mut self) {
@@ -74,17 +107,39 @@ impl Drop for Publisher {
         }
     }
 }
-fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()> {
+fn publish(
+    stop: &AtomicBool,
+    status: &AtomicU32,
+    picture: &Frames,
+    rate: &AtomicU32,
+    id: Option<&str>,
+) -> Result<()> {
+    let mut attempts = 0;
     let mut link = Publisher(None);
     let mut previous = None;
 
     let mut output = Vec::new();
-    status.store(1, Ordering::Release);
     while !stop.load(Ordering::Acquire) {
         if link.0.is_none() {
-            link.0 = Channel::connect()
+            link.0 = Channel::connect();
+            if let Some(ch) = link.0.as_ref() {
+                ch.clear();
+            }
         }
-        let receiver = link.0.as_ref().filter(|ch| ch.requested());
+        // Preparing is a separate action. Even an active reader may not
+        // request frames or resume a hidden physical camera until consent.
+        let consent = picture.consent.load(Ordering::Acquire);
+        if !consent && attempts < 5 && !picture.listed.load(Ordering::Acquire) {
+            attempts += 1;
+            picture
+                .listed
+                .store(id.is_some_and(visible), Ordering::Release);
+        }
+        let request = link.0.as_ref().filter(|ch| ch.requested());
+        let delivery =
+            booki_pulse::demand::delivery_rate(consent, request.map(Channel::receiver_rate));
+        let receiver = request.filter(|_| delivery.is_some());
+        rate.store(delivery.unwrap_or(0), Ordering::Release);
         status.store(if receiver.is_some() { 2 } else { 1 }, Ordering::Release);
         if let Some(channel) = receiver {
             // Wait for the next processed frame. The timeout bounds stop
@@ -114,7 +169,7 @@ fn publish(stop: &AtomicBool, status: &AtomicU32, picture: &Frames) -> Result<()
             if !convert(&frame.pixels, w as usize, h as usize, &mut output) {
                 return Err(Issue::Processing);
             }
-            if stop.load(Ordering::Acquire) {
+            if stop.load(Ordering::Acquire) || !picture.consent.load(Ordering::Acquire) {
                 break;
             }
             let timestamp = now().saturating_sub(updated.elapsed().as_millis() as u64);

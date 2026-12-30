@@ -188,37 +188,97 @@ impl Engine {
         Ok((output, session.gpu))
     }
 }
-struct Reader(
-    MediaCapture,
-    MediaFrameReader,
-    i64,
-    std::sync::mpsc::Receiver<()>,
-);
-impl Drop for Reader {
+// Release exclusive control even when no format works, before a shared retry.
+struct Capture(MediaCapture);
+impl Drop for Capture {
     fn drop(&mut self) {
-        let _ = self.1.RemoveFrameArrived(self.2);
-        if let Ok(stop) = self.1.StopAsync() {
-            let _ = stop.join();
-        }
-        let _ = self.1.Close();
         let _ = self.0.Close();
     }
 }
+struct Reader {
+    frames: MediaFrameReader,
+    token: i64,
+    arrivals: std::sync::mpsc::Receiver<()>,
+    nominal: u32,
+    _capture: Capture,
+}
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let _ = self.frames.RemoveFrameArrived(self.token);
+        if let Ok(stop) = self.frames.StopAsync() {
+            let _ = stop.join();
+        }
+        let _ = self.frames.Close();
+    }
+}
 impl Reader {
-    fn open(id: &str) -> Win<Self> {
+    fn open(id: &str, fast: bool) -> Win<Self> {
+        // Exclusive control is requested only for an explicit 60 fps selection.
+        // If the camera is busy or unsupported, reopen the same device shared.
+        if fast && let Ok(reader) = Self::start(id, true) {
+            return Ok(reader);
+        }
+        Self::start(id, false)
+    }
+    fn start(id: &str, fast: bool) -> Win<Self> {
         let settings = MediaCaptureInitializationSettings::new()?;
         settings.SetStreamingCaptureMode(StreamingCaptureMode::Video)?;
         settings.SetMemoryPreference(MediaCaptureMemoryPreference::Cpu)?;
         settings.SetVideoDeviceId(&HSTRING::from(id))?;
-        settings.SetSharingMode(MediaCaptureSharingMode::SharedReadOnly)?;
-        let capture = MediaCapture::new()?;
+        settings.SetSharingMode(if fast {
+            MediaCaptureSharingMode::ExclusiveControl
+        } else {
+            MediaCaptureSharingMode::SharedReadOnly
+        })?;
+        let lease = Capture(MediaCapture::new()?);
+        let capture = &lease.0;
         capture.InitializeWithSettingsAsync(&settings)?.join()?;
         for entry in capture.FrameSources()? {
             let source = entry.Value()?;
             if source.Info()?.SourceKind()? != MediaFrameSourceKind::Color {
                 continue;
             }
-            let fmt = source.CurrentFormat()?.VideoFormat()?;
+            if fast {
+                let mut candidates = Vec::new();
+                for mode in source.SupportedFormats()? {
+                    let (Ok(v), Ok(r)) = (mode.VideoFormat(), mode.FrameRate()) else {
+                        continue;
+                    };
+                    if let Some(rank) = booki_pulse::motion::fast_format(
+                        v.Width()?,
+                        v.Height()?,
+                        r.Numerator()?,
+                        r.Denominator()?,
+                    ) {
+                        candidates.push((rank, mode));
+                    }
+                }
+                candidates.sort_by_key(|(rank, _)| *rank);
+                if !candidates.into_iter().take(8).any(|(_, mode)| {
+                    source
+                        .SetFormatAsync(&mode)
+                        .and_then(|op| op.join())
+                        .is_ok()
+                }) {
+                    continue;
+                }
+            }
+            let current = source.CurrentFormat()?;
+            let nominal = current
+                .FrameRate()
+                .ok()
+                .and_then(|r| {
+                    let (n, d) = (
+                        u64::from(r.Numerator().ok()?),
+                        u64::from(r.Denominator().ok()?),
+                    );
+                    (n + d / 2)
+                        .checked_div(d)
+                        .filter(|&v| v <= 1000)
+                        .map(|v| v as u32)
+                })
+                .unwrap_or(0);
+            let fmt = current.VideoFormat()?;
             let (w, h) = (fmt.Width()?, fmt.Height()?);
             if w == 0 || h == 0 {
                 continue;
@@ -256,7 +316,13 @@ impl Reader {
                 Ok(())
             }))?;
             if reader.StartAsync()?.join()? == MediaFrameReaderStartStatus::Success {
-                return Ok(Self(capture, reader, token, rx));
+                return Ok(Self {
+                    _capture: lease,
+                    frames: reader,
+                    token,
+                    arrivals: rx,
+                    nominal,
+                });
             }
             let _ = reader.RemoveFrameArrived(token);
             let _ = reader.Close();
@@ -268,6 +334,8 @@ impl Reader {
 }
 pub struct Options {
     pub camera: String,
+    pub fast: bool,
+    pub receiver: std::sync::Arc<std::sync::atomic::AtomicU32>,
     pub planar: bool,
     pub gpu: bool,
     pub effect: std::sync::Arc<std::sync::atomic::AtomicU32>,
@@ -277,7 +345,7 @@ pub struct Options {
 pub fn run(
     options: Options,
     running: impl Fn() -> bool,
-    mut publish: impl FnMut(Option<(&RgbImage, bool, Instant)>),
+    mut publish: impl FnMut(Option<(&RgbImage, bool, Instant, u32)>),
 ) -> Result<()> {
     let _apt = Apartment::enter()?;
     use std::sync::atomic::Ordering::Acquire;
@@ -298,7 +366,7 @@ pub fn run(
         session(
             &options,
             || running() && needed(),
-            &mut |frame, gpu, time| publish(Some((frame, gpu, time))),
+            &mut |frame, gpu, time, rate| publish(Some((frame, gpu, time, rate))),
         )?;
         publish(None);
     }
@@ -307,7 +375,7 @@ pub fn run(
 fn session(
     options: &Options,
     mut running: impl FnMut() -> bool,
-    publish: &mut impl FnMut(&RgbImage, bool, Instant),
+    publish: &mut impl FnMut(&RgbImage, bool, Instant, u32),
 ) -> Result<()> {
     let model = if options.planar {
         models::MODNET
@@ -318,14 +386,18 @@ fn session(
     if !running() {
         return Ok(());
     }
-    let reader = Reader::open(&options.camera).map_err(|_| Issue::Device)?;
+    let reader = Reader::open(&options.camera, options.fast).map_err(|_| Issue::Device)?;
     let mut last = Instant::now();
     let mut engine = None;
     let mut frame = RgbImage::default();
     let mut pixels = Vec::new();
     let mut buffer = None;
     while running() {
-        if reader.3.recv_timeout(Duration::from_millis(100)).is_err() {
+        if reader
+            .arrivals
+            .recv_timeout(Duration::from_millis(100))
+            .is_err()
+        {
             if last.elapsed() > Duration::from_secs(5) {
                 return Err(Issue::Device);
             }
@@ -335,7 +407,7 @@ fn session(
             break;
         }
         let start = Instant::now();
-        let Ok(sample) = reader.1.TryAcquireLatestFrame() else {
+        let Ok(sample) = reader.frames.TryAcquireLatestFrame() else {
             if last.elapsed() > Duration::from_secs(5) {
                 return Err(Issue::Device);
             }
@@ -383,10 +455,22 @@ fn session(
         };
         let (result, gpu) = processor.apply(&frame, blur)?;
         if running() {
-            publish(result, gpu, start);
+            publish(result, gpu, start, reader.nominal);
         }
         last = Instant::now();
-        thread::sleep(Duration::from_millis(33).saturating_sub(start.elapsed()));
+        // Never queue past frames. If the device already caps delivery,
+        // FrameArrived is the clock. Throttle faster sources to the requested rate.
+        use std::sync::atomic::Ordering::Acquire;
+        let period = booki_pulse::motion::interval(
+            options.fast,
+            options.visible.load(Acquire),
+            options.receiver.load(Acquire),
+        );
+        if reader.nominal == 0
+            || u64::from(reader.nominal) > (1_000_000_000 / period.as_nanos()) as u64
+        {
+            thread::sleep(period.saturating_sub(start.elapsed()));
+        }
     }
     Ok(())
 }

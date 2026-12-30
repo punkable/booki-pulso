@@ -188,10 +188,19 @@ impl Channel {
         lock.store(0, Ordering::Release);
         ok
     }
-    pub fn read(&self, out: &mut [u8]) -> bool {
+    pub fn receiver_rate(&self) -> u32 {
+        // v2 reserved words are zero with a 30-only receiver.
+        if self.field(6).load(Ordering::Acquire) == 60 {
+            60
+        } else {
+            30
+        }
+    }
+    pub fn read(&self, out: &mut [u8], rate: u32) -> bool {
         if out.len() != SIZE {
             return false;
         }
+        self.field(6).store(rate as u64, Ordering::Release);
         self.field(5).store(now(), Ordering::Release);
         let slot = self.active();
         self.locked(slot, |src| {

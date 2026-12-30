@@ -4,7 +4,7 @@
 
 Una ventana visible necesita una vista previa. Una llamada minimizada necesita seguir recibiendo vídeo. Si nadie está leyendo la cámara y la ventana lleva dos segundos minimizada, Pulse cierra la webcam y libera la sesión de Windows ML. Mientras siga habilitado compartir, una aplicación que abra Pulse puede reactivar la webcam. Apagar la cámara o dejar de compartir retira ese permiso de la sesión. El micrófono tiene su propio control.
 
-La solicitud de muestras del servicio sirve como señal de uso. Un navegador o el panel de dispositivos de Windows pueden solicitar muestras sin que haya una llamada en curso. La frecuencia del formato virtual es 30 fps. La cifra de la vista previa cuenta imágenes procesadas. En la reactivación puede verse negro mientras se abre la webcam y se carga el modelo.
+La solicitud de muestras del servicio sirve como señal de uso. Un navegador o el panel de dispositivos de Windows pueden solicitar muestras sin que haya una llamada en curso. El formato virtual admite 30 y 60 fps. La cifra de la vista previa cuenta imágenes procesadas. En la reactivación puede verse negro mientras se abre la webcam y se carga el modelo.
 
 ## Conversión de vídeo
 
@@ -33,6 +33,14 @@ La cámara compartida espera la notificación de un fotograma mediante [Condvar 
 Con GPU y copia local disponible se libera el vector de pesos tras crear la sesión. En MODNet ese vector contiene 25 888 640 bytes. Si falla la GPU, el cambio a CPU comprueba de nuevo tamaño y SHA-256 desde la caché sin descargar mientras la webcam está abierta. Si nunca se pudo crear la caché se conserva el vector en memoria para esa sesión. La memoria de Windows ML y del controlador se debe medir por separado.
 
 La captura de audio conserva [WASAPI por eventos](https://learn.microsoft.com/windows/win32/coreaudio/audclnt-streamflags-xxx-constants). El [flujo de VB-Audio](https://vb-audio.com/Cable/) va de la salida de reproducción a la entrada de grabación. Pulse elige la primera internamente y muestra el nombre de la segunda. Para comparar la voz conviene seguir la [recomendación de NVIDIA](https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-app/faq/) y evitar que otro dispositivo aplique el mismo filtro.
+
+## Cámara rápida experimental
+
+[Broadcast 2.3](https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-app/release-notes/) incluye generación de fotogramas hasta 60 fps en RTX 40 o superior y superresolución. También documenta una incidencia con el límite de 30 fps en Chromium. El [catálogo de efectos](https://www.nvidia.com/en-us/geforce/broadcasting/broadcast-app/faq/) incluye reencuadre, reducción del ruido de vídeo, luz virtual y corrección de mirada. En Pulse el objetivo inicial es aprovechar la cadencia física sin interpolación. Luz + aplica una curva fija de tonos medios al convertir el resultado a BGRA. Carece de estimación facial y de modelos adicionales. Para una segunda etapa conviene medir ruido y contorno en movimiento antes de añadir reencuadre o suavizado temporal.
+
+Windows permite [cambiar el formato con control exclusivo](https://learn.microsoft.com/en-us/windows/apps/develop/camera/process-media-frames-with-mediaframereader). Se prioriza 720p nativo, se limita la búsqueda a formatos de hasta 1080p y se conserva salida NV12 720p. Un receptor de 30 fps con el panel minimizado reduce la cadencia de procesamiento. Los eventos de llegada marcan el paso cuando la webcam ya limita la frecuencia. Si la webcam o el filtro entregan menos imágenes, el servicio puede repetir una imagen reciente hasta el límite de seguridad.
+
+Para medir solo composición y conversión BGRA con una máscara sintética ejecuta `cargo test --release --locked -p booki-pulse --lib --features live timing_composite_720p -- --ignored --nocapture`. Se descartan diez muestras iniciales y se miden 120 por modo. No se incluyen webcam, inferencia, interfaz ni envío NV12.
 
 ## Comprobaciones físicas pendientes
 

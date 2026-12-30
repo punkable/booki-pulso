@@ -356,13 +356,12 @@ impl IMFSampleAllocatorControl_Impl for MediaSource_Impl {
 
 delegate_attributes!(MediaSource_Impl, attributes);
 
-/// One legacy profile allowing every media type up to 30 fps, as in
-/// Microsoft's VirtualCamera sample.
+/// Advertise both NV12 timings. The stream defaults to 30 fps.
 fn sensor_profiles() -> Result<IMFSensorProfileCollection> {
     unsafe {
         let collection = MFCreateSensorProfileCollection()?;
         let profile = MFCreateSensorProfile(&KSCAMERAPROFILE_Legacy, 0, PCWSTR::null())?;
-        profile.AddProfileFilter(STREAM_ID, w!("((RES==;FRT<=30,1;SUT==))"))?;
+        profile.AddProfileFilter(STREAM_ID, w!("((RES==;FRT<=60,1;SUT==))"))?;
         collection.AddProfile(&profile)?;
         Ok(collection)
     }

@@ -190,6 +190,13 @@ impl Brush {
     fn icon(&self, id: i32, x: f32, y: f32, c: u32) {
         let l = |a: f32, b: f32, d: f32, e: f32| self.line(x + a, y + b, x + d, y + e, c);
         match id {
+            LIGHT => {
+                self.ring([x - 4., y - 4., 8., 8.], 4., c);
+                for i in 0..8 {
+                    let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    l(6.5 * c, 6.5 * s, 9. * c, 9. * s);
+                }
+            }
             CAM | VIDEO => {
                 self.ring([x - 10., y - 6.5, 13., 13.], 3., c);
                 l(3., -2., 9., -5.5);
@@ -314,9 +321,9 @@ pub(super) unsafe fn button(
     let _ = render(hdc, r, true, |b| {
         let w = (r.right - r.left) as f32;
         let h = (r.bottom - r.top) as f32;
-        let picker = matches!(id, CAM | MIC | ENGINE | DEST | QUALITY | GPU);
+        let picker = matches!(id, CAM | MIC | ENGINE | DEST | QUALITY | GPU | RATE);
         let primary = matches!(id, VIDEO | AUDIO);
-        let effect = matches!(id, SOFT | STRONG | GREEN);
+        let effect = matches!(id, SOFT | STRONG | GREEN | LIGHT);
         let muted = state & ODS_DISABLED != 0;
         let pressed = state & ODS_SELECTED != 0;
         let base = if matches!(id, CABLE | REFRESH | QUALITY | GPU) {
@@ -424,12 +431,13 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
         };
         txt("Pulse", 82., 27., 74., -26, INK);
         txt("por Booki", 159., 31., 103., 14, SUB);
-        let sharing = p.share.is_some() || (p.mic.is_some() && index(p.hwnd, DEST) == CALLS);
+        let public = p.share.is_some() && p.frame.consent.load(Ordering::Acquire);
+        let sharing = public || (p.mic.is_some() && index(p.hwnd, DEST) == CALLS);
         let status = if p.fixture {
             "Prueba de interfaz"
-        } else if p.share.is_some() && p.mic.is_some() && index(p.hwnd, DEST) == CALLS {
+        } else if public && p.mic.is_some() && index(p.hwnd, DEST) == CALLS {
             "Vídeo y voz"
-        } else if p.share.is_some() {
+        } else if public {
             "Vídeo activo"
         } else if sharing {
             if p.audio_ready.load(Ordering::Acquire) {
@@ -437,6 +445,8 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             } else {
                 "Conectando…"
             }
+        } else if p.share.is_some() {
+            "Salida en negro"
         } else if p.mic.is_some() && index(p.hwnd, DEST) > 0 {
             "Escucha local"
         } else {
@@ -474,11 +484,12 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             let status = if p.fixture {
                 "WinML · Prueba".into()
             } else {
-                format!(
-                    "{}  ·  {} fps",
-                    if pic.gpu { "GPU" } else { "CPU" },
-                    pic.fps
-                )
+                let path = if pic.gpu { "GPU" } else { "CPU" };
+                if pic.fps == 0 {
+                    format!("{path} · Midiendo")
+                } else {
+                    format!("{path}  ·  {} fps", pic.fps)
+                }
             };
             b.box4([57., 167., 128., 28.], 14., 0x1c1c1c);
             b.box4([69., 178., 6., 6.], 3., MINT);
@@ -487,6 +498,7 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                 3 => ("Iniciando…", GOLD),
                 4 => ("Lista para llamadas", GOLD),
                 5 => ("En directo", MINT),
+                10 | 11 | 13 => ("Salida en negro", GOLD),
                 2 => ("Deteniendo…", GOLD),
                 _ => ("Vista privada", INK),
             };
@@ -515,11 +527,31 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
                 true,
             );
         }
+        let fast = index(p.hwnd, RATE) == 1;
+        let hint = if fresh && !p.fixture {
+            let source = if pic.nominal > 0 {
+                format!("Webcam · {} fps", pic.nominal)
+            } else {
+                "Webcam".into()
+            };
+            let rate = p.receiver_rate.load(Ordering::Acquire);
+            if rate > 0 {
+                format!("{source}    /    Salida · {rate} fps")
+            } else if fast && pic.nominal > 0 && pic.nominal < 59 {
+                format!("{source}    /    60 fps no disponibles")
+            } else if fast && pic.fps > 0 && pic.fps < 45 && index(p.hwnd, QUALITY) == 1 {
+                "Para más fluidez, prueba Ligero con GPU.".into()
+            } else {
+                source
+            }
+        } else if fast {
+            "60 fps pide control de cámara y consume más.".into()
+        } else {
+            "30 fps · Menor consumo".into()
+        };
         drop(pic);
-        txt("Fondo", 44., 463., 98., -13, SUB);
-        if p.cam.is_some() {
-            txt("Puedes cambiarlo en directo", 392., 463., 188., 12, SUB);
-        }
+        txt("Fondo y luz", 44., 463., 114., -13, SUB);
+        b.text(&hint, [165., 463., 415., 26.], 12, SUB, true);
         let is_on = p.mic.is_some();
         let opening = is_on && !p.fixture && !p.audio_ready.load(Ordering::Acquire);
         let note = if opening {
@@ -633,6 +665,21 @@ pub(super) unsafe fn page(p: &Panel, dc: HDC) -> Win<()> {
             } else {
                 match p.share_state {
                     1 => "Acepta el permiso de Windows para completar el cambio.",
+                    13 => {
+                        "Windows detecta Pulse. Abre WhatsApp, elige Pulse y enciende la cámara aquí."
+                    }
+                    10 => {
+                        "Salida negra. Si Pulse no aparece, cierra WhatsApp por completo y vuelve a abrirlo."
+                    }
+                    11 => {
+                        "Tu imagen sigue privada. Comprueba que elegiste Pulse en la llamada y pulsa Compartir."
+                    }
+                    12 if p.notice.is_empty() => {
+                        "Para WhatsApp, prepara la cámara antes de abrir la aplicación. La salida empezará en negro."
+                    }
+                    _ if fast && p.legacy_camera => {
+                        "Salida antigua de 30 fps. Para usar 60, quita la cámara en Dispositivos y actívala de nuevo."
+                    }
                     4 => {
                         "En tu videollamada, elige «Pulse» como cámara. Si no aparece, vuelve a abrir la app."
                     }

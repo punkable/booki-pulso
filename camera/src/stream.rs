@@ -14,10 +14,6 @@ use windows_core::{implement, IUnknown, Interface, Ref, Result, GUID, HRESULT};
 
 use crate::attributes::delegate_attributes;
 use pulse_wire::{blank, channel::Channel, HEIGHT, SIZE, WIDTH};
-const FRAME_RATE: u32 = 30;
-/// Frame duration in 100 ns units.
-const FRAME_DURATION: i64 = 10_000_000 / FRAME_RATE as i64;
-const FRAME_INTERVAL: Duration = Duration::from_nanos(1_000_000_000 / FRAME_RATE as u64);
 const ALLOCATOR_SAMPLES: u32 = 4;
 #[implement(IMFMediaStream2, IKsControl, IMFAttributes)]
 pub struct MediaStream {
@@ -32,7 +28,9 @@ struct StreamState {
     /// Back-reference returned by `GetMediaSource`; cleared on shutdown to break the cycle.
     source: Option<IMFMediaSource>,
     stream_state: MF_STREAM_STATE,
-    /// When the next frame may be delivered; paces output to `FRAME_RATE`.
+    rate: u32,
+    generation: u64,
+    /// When the next frame may be delivered at the negotiated rate.
     next_due: Option<Instant>,
     /// Sample allocator provided by the Frame Server through
     /// `IMFSampleAllocatorControl`.
@@ -44,7 +42,7 @@ struct StreamState {
 
 impl MediaStream {
     pub fn new(index: u32, source: IMFMediaSource) -> Result<Self> {
-        let media_types = [Some(create_media_type()?)];
+        let media_types = [Some(create_media_type(30)?), Some(create_media_type(60)?)];
         let descriptor = unsafe { MFCreateStreamDescriptor(index, &media_types)? };
         let handler = unsafe { descriptor.GetMediaTypeHandler()? };
         unsafe { handler.SetCurrentMediaType(media_types[0].as_ref())? };
@@ -74,6 +72,8 @@ impl MediaStream {
             state: Mutex::new(StreamState {
                 source: Some(source),
                 stream_state: MF_STREAM_STATE_STOPPED,
+                rate: 30,
+                generation: 0,
                 next_due: None,
                 allocator: None,
                 initialized: false,
@@ -100,13 +100,25 @@ impl MediaStream {
     /// Starts streaming using the media type currently selected on `selected`,
     /// the stream descriptor from the presentation descriptor passed to `Start`.
     pub fn start(&self, selected: &IMFStreamDescriptor, time: i64) -> Result<()> {
-        validate(selected)?;
+        let rate = validate(selected)?;
         {
             let mut state = self.lock();
             if state.shutdown {
                 return Err(MF_E_SHUTDOWN.into());
             }
 
+            if state.rate != rate {
+                if state.initialized {
+                    if let Some(allocator) = state.allocator.as_ref() {
+                        unsafe {
+                            allocator.UninitializeSampleAllocator()?;
+                        }
+                    }
+                    state.initialized = false;
+                }
+                state.rate = rate;
+            }
+            state.generation = state.generation.wrapping_add(1);
             state.stream_state = MF_STREAM_STATE_RUNNING;
             state.next_due = None;
         }
@@ -161,7 +173,7 @@ impl MediaStream {
     fn allocate_sample(state: &mut StreamState) -> Option<IMFSample> {
         let allocator = state.allocator.clone()?;
         if !state.initialized {
-            let mt = create_media_type().ok()?;
+            let mt = create_media_type(state.rate).ok()?;
             unsafe { allocator.InitializeSampleAllocator(ALLOCATOR_SAMPLES, &mt) }.ok()?;
             state.initialized = true;
         }
@@ -177,7 +189,7 @@ impl MediaStream {
             s
         };
         // Never return an old image if the publisher stops, stalls or is writing.
-        if !self.consumer.read(&mut state.staging) {
+        if !self.consumer.read(&mut state.staging, state.rate) {
             blank(&mut state.staging);
         }
         unsafe {
@@ -197,7 +209,7 @@ impl MediaStream {
             }
             buffer.SetCurrentLength(SIZE as u32)?;
             sample.SetSampleTime(MFGetSystemTime())?;
-            sample.SetSampleDuration(FRAME_DURATION)?;
+            sample.SetSampleDuration(10_000_000 / i64::from(state.rate))?;
         }
         Ok(sample)
     }
@@ -212,13 +224,13 @@ fn release_allocator(state: &mut StreamState) {
     state.initialized = false;
 }
 const DIMENSIONS: u64 = ((WIDTH as u64) << 32) | HEIGHT as u64;
-fn create_media_type() -> Result<IMFMediaType> {
+fn create_media_type(rate: u32) -> Result<IMFMediaType> {
     unsafe {
         let t = MFCreateMediaType()?;
         t.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
         t.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_NV12)?;
         t.SetUINT64(&MF_MT_FRAME_SIZE, DIMENSIONS)?;
-        t.SetUINT64(&MF_MT_FRAME_RATE, ((FRAME_RATE as u64) << 32) | 1)?;
+        t.SetUINT64(&MF_MT_FRAME_RATE, ((rate as u64) << 32) | 1)?;
         t.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, (1 << 32) | 1)?;
         t.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
         t.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
@@ -229,16 +241,18 @@ fn create_media_type() -> Result<IMFMediaType> {
     }
 }
 
-fn validate(d: &IMFStreamDescriptor) -> Result<()> {
+fn validate(d: &IMFStreamDescriptor) -> Result<u32> {
     unsafe {
         let t = d.GetMediaTypeHandler()?.GetCurrentMediaType()?;
-        if t.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12
+        if t.GetGUID(&MF_MT_MAJOR_TYPE)? != MFMediaType_Video
+            || t.GetGUID(&MF_MT_SUBTYPE)? != MFVideoFormat_NV12
             || t.GetUINT64(&MF_MT_FRAME_SIZE)? != DIMENSIONS
         {
             return Err(MF_E_INVALIDMEDIATYPE.into());
         }
+        pulse_wire::frame_rate(t.GetUINT64(&MF_MT_FRAME_RATE)?)
+            .ok_or_else(|| MF_E_INVALIDMEDIATYPE.into())
     }
-    Ok(())
 }
 
 impl IMFMediaEventGenerator_Impl for MediaStream_Impl {
@@ -285,15 +299,16 @@ impl IMFMediaStream_Impl for MediaStream_Impl {
     }
 
     fn RequestSample(&self, token: Ref<IUnknown>) -> Result<()> {
-        let wait = {
+        let (wait, generation) = {
             let mut state = self.lock();
             if state.shutdown {
                 return Err(MF_E_SHUTDOWN.into());
             }
             let now = Instant::now();
             let due = state.next_due.unwrap_or(now).max(now);
-            state.next_due = Some(due + FRAME_INTERVAL);
-            due - now
+            state.next_due =
+                Some(due + Duration::from_nanos(1_000_000_000 / u64::from(state.rate)));
+            (due - now, state.generation)
         };
         if !wait.is_zero() {
             std::thread::sleep(wait);
@@ -303,7 +318,7 @@ impl IMFMediaStream_Impl for MediaStream_Impl {
             if state.shutdown {
                 return Err(MF_E_SHUTDOWN.into());
             }
-            if state.stream_state != MF_STREAM_STATE_RUNNING {
+            if state.stream_state != MF_STREAM_STATE_RUNNING || generation != state.generation {
                 return Err(MF_E_MEDIA_SOURCE_WRONGSTATE.into());
             }
             self.create_sample(&mut state)?

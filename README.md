@@ -24,6 +24,21 @@ Para la voz, **Destino de la voz → Enviar a llamadas** reutiliza un cable est�
 
 El programa solo publica resultados procesados al compartir. Si el filtro falla, termina la salida afectada. Si faltan fotogramas recientes, la fuente entrega negro y espera imágenes válidas. Las demás aplicaciones que lean ese canal pueden recibir la misma señal. El recorte puede mostrar partes del fondo. Comprueba la imagen antes de compartir y evita elegir los dispositivos físicos en la aplicación receptora.
 
+## Si WhatsApp solo muestra la webcam física
+
+La prueba de cámara de esta rama incluye **Preparar para llamadas**. La [primera descarga de voz avanzada](https://github.com/punkable/booki-pulso/releases/tag/pulse-voice-preview-1) y la integración del dock que la usa son anteriores a esta función.
+
+1. Cierra WhatsApp por completo. En Pulse deja la webcam apagada. Si aparece **Activar cámara virtual**, acepta el registro de Windows una vez.
+2. Pulsa **Preparar para llamadas**. Windows puede enumerar la cámara virtual con salida negra. La webcam y el micrófono siguen apagados. Si Pulse confirma que Windows la detecta, abre WhatsApp y busca **Pulse** en sus opciones de cámara. Una aplicación puede guardar la lista o filtrar dispositivos.
+3. Comprueba que elegiste Pulse antes de activar el vídeo de la llamada. Pulsa **Encender cámara** en Pulse y comprueba el recorte en privado. Solo al confirmar **Compartir cámara Pulse** se autoriza la imagen procesada.
+4. Si falta Pulse, deja el vídeo de la llamada apagado. Comprueba el permiso de cámara de WhatsApp en Windows, vuelve a abrir la aplicación y prueba el selector de otra aplicación. **Retirar cámara de la lista** cierra la preparación. **Dejar de compartir** termina la salida activa. En ambos casos comprueba qué dispositivo selecciona después la aplicación receptora.
+
+## Fluidez y luz
+
+- **30 fps** es la opción inicial. **60 fps** intenta seleccionar 720p a 60 o 59,94 fps antes de abrir la webcam. Requiere control exclusivo para cambiar el formato. Si falla el intento se abre la misma cámara en modo compartido. Para cambiar la velocidad apaga primero la cámara.
+- La insignia de GPU o CPU cuenta fotogramas procesados por segundo. **Webcam** indica el formato que declara Windows y **Salida** el que solicita el receptor. Si ves 30 en Salida, la llamada usa ese formato aunque el panel procese más imágenes. El efecto **Luz +** aclara los tonos medios de la imagen resultante en directo y conserva el verde puro.
+- Las dos bibliotecas de prueba anteriores siguen funcionando a 30 fps. Para probar la nueva salida de 60 cierra las aplicaciones que la usen, ve a **Dispositivos → Quitar cámara virtual Pulse** y activa la cámara con esta compilación. Usa una sola versión por equipo durante la prueba. Si solo quieres probar el panel, conserva tu instalación actual.
+
 ## Durante la llamada
 
 - Si minimizas Pulse sin aplicaciones leyendo la cámara, a los dos segundos se libera la webcam. Restaurar el panel o abrir la cámara virtual previamente compartida reactiva la captura. Para impedir que una aplicación la reactive, pulsa **Dejar de compartir**. El micrófono continúa según tu selección.
@@ -41,7 +56,7 @@ Consulta las [mediciones y pruebas de consumo](lab/efficiency.md).
 ## Recursos y privacidad
 
 - **Modelo · Ligero** usa [Selfie Segmentation](https://github.com/royshil/obs-backgroundremoval/tree/132e15f147504f1a07b632806c1073e368065fb6/data/models) de unos 437 KiB. **Modelo · Detallado** usa [MODNet](https://huggingface.co/Xenova/modnet) de unos 25 MiB. Cada modelo se descarga bajo demanda desde su origen y se comprueba por tamaño y SHA-256. Solo los modelos se guardan en `%LOCALAPPDATA%\Booki\Pulse\models\v1`.
-- **GPU automática** pide a Windows ML una GPU DirectX para la segmentación. Se comprueba el adaptador y se intenta CPU si falla. La insignia muestra la ruta seleccionada y los fotogramas procesados por segundo. La composición del fondo se ejecuta en CPU. Se solicita vídeo de hasta 1280 × 720 a un máximo de 30 fps y se conserva el último resultado disponible.
+- **GPU automática** pide a Windows ML una GPU DirectX para la segmentación. Se comprueba el adaptador y se intenta CPU si falla. La insignia muestra la ruta seleccionada y los fotogramas procesados por segundo. La composición del fondo se ejecuta en CPU. Se solicita vídeo de hasta 1280 × 720 a 30 o hasta 60 fps y se conserva el último resultado disponible.
 - **Ligera** usa [RNNoise en Rust](https://github.com/jneem/nnnoiseless). **Equilibrada** e **Intensa** usan [DeepFilterNet3](https://github.com/Rikorose/DeepFilterNet) con atenuación limitada a 9 dB o estándar. Los perfiles locales funcionan en CPU a 48 kHz. La versión completa incluye sus pesos. NVIDIA Audio Effects es una alternativa opcional si está instalado.
 - Pulse procesa las muestras en memoria. No graba a disco ni envía imágenes, audio o nombres de dispositivo al descargar modelos. El servidor que entrega un modelo recibe una solicitud HTTPS normal. La versión de prueba no modifica proyectos ni grabaciones de Pulso o Estudio. El código anterior se conserva en [legacy](legacy/README.md).
 

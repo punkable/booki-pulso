@@ -5,6 +5,29 @@ pub const WIDTH: usize = 1280;
 pub const HEIGHT: usize = 720;
 pub const Y: usize = WIDTH * HEIGHT;
 pub const SIZE: usize = Y * 3 / 2;
+/// MF packs numerator and denominator into a UINT64.
+pub fn frame_rate(ratio: u64) -> Option<u32> {
+    let numerator = ratio >> 32;
+    let denominator = ratio & 0xffff_ffff;
+    [30u32, 60]
+        .into_iter()
+        .find(|&rate| denominator != 0 && numerator == rate as u64 * denominator)
+}
+#[test]
+fn only_exact_supported_rates_are_accepted() {
+    let rate = |n: u64, d: u64| frame_rate(n << 32 | d);
+    assert_eq!(rate(30, 1), Some(30));
+    assert_eq!(rate(6000, 100), Some(60));
+    for (n, d) in [
+        (0, 0),
+        (30, 0),
+        (60000, 1001),
+        (120, 1),
+        (1, u32::MAX as u64),
+    ] {
+        assert_eq!(rate(n, d), None);
+    }
+}
 pub const MAX_AGE: u64 = 500;
 pub fn blank(dst: &mut [u8]) {
     let (luma, uv) = dst.split_at_mut(Y);

@@ -284,3 +284,6 @@ pub mod portrait;
 
 #[cfg(feature = "live")]
 pub mod demand;
+
+#[cfg(feature = "live")]
+pub mod motion;

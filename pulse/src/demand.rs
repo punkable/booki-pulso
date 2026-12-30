@@ -36,3 +36,20 @@ mod tests {
         assert!(d.needed(at(30000), true, false));
     }
 }
+
+/// Windows can enumerate an idle virtual camera. A reader alone never
+/// authorizes reading the private preview or waking up the physical camera.
+pub fn delivery_rate(consent: bool, requested: Option<u32>) -> Option<u32> {
+    requested.filter(|&rate| consent && matches!(rate, 30 | 60))
+}
+
+#[test]
+fn preparation_keeps_requested_and_idle_channels_private() {
+    for request in [None, Some(30), Some(60), Some(120)] {
+        assert_eq!(delivery_rate(false, request), None);
+    }
+    assert_eq!(delivery_rate(true, None), None);
+    assert_eq!(delivery_rate(true, Some(120)), None);
+    assert_eq!(delivery_rate(true, Some(60)), Some(60));
+    assert_eq!(delivery_rate(true, Some(30)), Some(30));
+}
