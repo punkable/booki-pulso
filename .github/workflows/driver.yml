@@ -1,0 +1,18 @@
+name: Verify VB-CABLE without installing it
+on:
+  push:
+    branches: [feature/pulse-rtx]
+    paths: [tests/driver.ps1, .github/workflows/driver.yml, setup/**]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - shell: pwsh
+        run: ./tests/driver.ps1
