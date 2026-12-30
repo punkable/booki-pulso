@@ -34,7 +34,7 @@ jobs:
           $tool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
             Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
           if (!$tool) { throw 'Windows SDK is missing' }
-          & $tool verify /pa /v $out
+          & $tool verify /pa /all /v $out
           $toolStatus = $LASTEXITCODE
           $signature = Get-AuthenticodeSignature -LiteralPath $out
           Write-Host $signature.StatusMessage
