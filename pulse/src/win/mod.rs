@@ -229,3 +229,20 @@ pub fn live_mic(dock: bool) -> Result<()> {
     restrict(&dir)?;
     audio::live(&dir, dock)
 }
+
+#[cfg(feature = "live")]
+mod camera;
+#[cfg(feature = "live")]
+pub mod direct;
+#[cfg(feature = "live")]
+mod models;
+#[cfg(feature = "live")]
+pub fn local_test() -> Result<()> {
+    booki_pulse::voice::check(direct::profile()?)?;
+    usage("ACTIVE");
+    println!("OK");
+    Ok(())
+}
+
+#[cfg(feature = "live")]
+pub mod panel;

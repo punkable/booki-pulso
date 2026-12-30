@@ -249,3 +249,6 @@ pub mod inputs;
 
 #[cfg(feature = "live")]
 pub mod voice;
+
+#[cfg(feature = "live")]
+pub mod portrait;

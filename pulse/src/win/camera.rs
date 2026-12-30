@@ -1,0 +1,293 @@
+use super::{Issue, Result, models};
+use booki_pulse::portrait::Pipeline;
+use image::RgbImage;
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+use windows::{
+    AI::MachineLearning::*,
+    Devices::Enumeration::{DeviceClass, DeviceInformation},
+    Media::{
+        Capture::{Frames::*, *},
+        MediaProperties::MediaEncodingSubtypes,
+    },
+    Storage::Streams::*,
+    Win32::{Foundation::LUID, Graphics::Dxgi::*, System::WinRT::*},
+    core::{HSTRING, Interface, Result as Win, h},
+};
+pub struct Apartment;
+impl Apartment {
+    pub fn enter() -> Result<Self> {
+        unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|_| Issue::Device)?;
+        Ok(Self)
+    }
+}
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { RoUninitialize() }
+    }
+}
+pub fn cameras() -> Win<Vec<(String, String)>> {
+    let set = DeviceInformation::FindAllAsyncDeviceClass(DeviceClass::VideoCapture)?.join()?;
+    let mut list = Vec::new();
+    for i in 0..set.Size()?.min(64) {
+        let info = set.GetAt(i)?;
+        let name = booki_pulse::inputs::label(&info.Name()?.to_string());
+        if !name.is_empty() {
+            list.push((name, info.Id()?.to_string()));
+        }
+    }
+    Ok(list)
+}
+fn hardware(device: &LearningModelDevice) -> Win<bool> {
+    let id = device.AdapterId()?;
+    unsafe {
+        let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
+        let adapter: IDXGIAdapter1 = factory.EnumAdapterByLuid(LUID {
+            HighPart: id.HighPart,
+            LowPart: id.LowPart,
+        })?;
+        Ok(adapter.GetDesc1()?.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 == 0)
+    }
+}
+
+struct Session {
+    session: LearningModelSession,
+    binding: LearningModelBinding,
+    planar: bool,
+    gpu: bool,
+}
+impl Session {
+    fn new(bytes: &[u8], planar: bool, gpu: bool) -> Win<Self> {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let writer = DataWriter::CreateDataWriter(&stream)?;
+        writer.WriteBytes(bytes)?;
+        if writer.StoreAsync()?.join()? as usize != bytes.len() {
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80004005u32 as i32,
+            )));
+        }
+        writer.DetachStream()?;
+        stream.Seek(0)?;
+        let reference = RandomAccessStreamReference::CreateFromStream(&stream)?;
+        let model = LearningModel::LoadFromStream(&reference)?;
+        let device = LearningModelDevice::Create(if gpu {
+            LearningModelDeviceKind::DirectXHighPerformance
+        } else {
+            LearningModelDeviceKind::Cpu
+        })?;
+        if gpu && !hardware(&device)? {
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80004005u32 as i32,
+            )));
+        }
+        let session = if planar {
+            let opts = LearningModelSessionOptions::new()?;
+            opts.OverrideNamedDimension(h!("height"), 256)?;
+            opts.OverrideNamedDimension(h!("width"), 256)?;
+            opts.SetBatchSizeOverride(1)?;
+            LearningModelSession::CreateFromModelOnDeviceWithSessionOptions(&model, &device, &opts)?
+        } else {
+            LearningModelSession::CreateFromModelOnDevice(&model, &device)?
+        };
+        let binding = LearningModelBinding::CreateFromSession(&session)?;
+        Ok(Self {
+            session,
+            binding,
+            planar,
+            gpu,
+        })
+    }
+    fn eval(&self, input: &[f32], mask: &mut [f32]) -> Win<()> {
+        let (shape, key, value) = if self.planar {
+            ([1, 3, 256, 256], h!("input"), h!("output"))
+        } else {
+            ([1, 256, 256, 3], h!("input_1:0"), h!("activation_10"))
+        };
+        let tensor = TensorFloat::CreateFromShapeArrayAndDataArray(&shape, input)?;
+        self.binding.Bind(key, &tensor)?;
+        let result = self.session.Evaluate(&self.binding, &HSTRING::new())?;
+        let output = result.Outputs()?.Lookup(value)?.cast::<TensorFloat>()?;
+        let values = output.GetAsVectorView()?;
+        if values.Size()? as usize != mask.len() || values.GetMany(0, mask)? as usize != mask.len()
+        {
+            return Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+                0x80004005u32 as i32,
+            )));
+        }
+        Ok(())
+    }
+}
+
+pub struct Engine {
+    session: Session,
+    bytes: Vec<u8>,
+    pipeline: Pipeline,
+}
+impl Engine {
+    pub fn new(bytes: Vec<u8>, planar: bool, gpu: bool, size: (u32, u32)) -> Result<Self> {
+        let session = Session::new(&bytes, planar, gpu)
+            .or_else(|err| {
+                if gpu {
+                    Session::new(&bytes, planar, false)
+                } else {
+                    Err(err)
+                }
+            })
+            .map_err(|_| Issue::Model)?;
+        Ok(Self {
+            session,
+            bytes,
+            pipeline: Pipeline::new(size)?,
+        })
+    }
+    pub fn apply(&mut self, frame: &RgbImage, blur: Option<u8>) -> Result<&RgbImage> {
+        let session = &mut self.session;
+        let bytes = &self.bytes;
+        self.pipeline
+            .process(frame, blur, session.planar, &mut |input, mask| {
+                if session.eval(input, mask).is_err() {
+                    if !session.gpu {
+                        return Err(Issue::Processing);
+                    }
+                    *session =
+                        Session::new(bytes, session.planar, false).map_err(|_| Issue::Model)?;
+                    mask.fill(f32::NAN);
+                    session.eval(input, mask).map_err(|_| Issue::Processing)?;
+                }
+                Ok(())
+            })
+    }
+}
+struct Reader(MediaCapture, MediaFrameReader);
+impl Drop for Reader {
+    fn drop(&mut self) {
+        if let Ok(stop) = self.1.StopAsync() {
+            let _ = stop.join();
+        }
+        let _ = self.1.Close();
+        let _ = self.0.Close();
+    }
+}
+impl Reader {
+    fn open(id: &str) -> Win<Self> {
+        let settings = MediaCaptureInitializationSettings::new()?;
+        settings.SetStreamingCaptureMode(StreamingCaptureMode::Video)?;
+        settings.SetMemoryPreference(MediaCaptureMemoryPreference::Cpu)?;
+        settings.SetVideoDeviceId(&HSTRING::from(id))?;
+        settings.SetSharingMode(MediaCaptureSharingMode::SharedReadOnly)?;
+        let capture = MediaCapture::new()?;
+        capture.InitializeWithSettingsAsync(&settings)?.join()?;
+        for entry in capture.FrameSources()? {
+            let source = entry.Value()?;
+            if source.Info()?.SourceKind()? != MediaFrameSourceKind::Color {
+                continue;
+            }
+            let fmt = source.CurrentFormat()?.VideoFormat()?;
+            let (w, h) = (fmt.Width()?, fmt.Height()?);
+            if w == 0 || h == 0 {
+                continue;
+            }
+            let k = (1280. / w as f64).min(720. / h as f64).min(1.);
+            let size = windows::Graphics::Imaging::BitmapSize {
+                Width: (w as f64 * k) as u32 & !1,
+                Height: (h as f64 * k) as u32 & !1,
+            };
+            let reader = capture
+                .CreateFrameReaderWithSubtypeAndSizeAsync(
+                    &source,
+                    &MediaEncodingSubtypes::Bgra8()?,
+                    size,
+                )
+                .and_then(|op| op.join())
+                .or_else(|_| {
+                    capture
+                        .CreateFrameReaderWithSubtypeAsync(
+                            &source,
+                            &MediaEncodingSubtypes::Bgra8()?,
+                        )?
+                        .join()
+                });
+            let Ok(reader) = reader else { continue };
+            reader.SetAcquisitionMode(MediaFrameReaderAcquisitionMode::Realtime)?;
+            if reader.StartAsync()?.join()? == MediaFrameReaderStartStatus::Success {
+                return Ok(Self(capture, reader));
+            }
+        }
+        Err(windows::core::Error::from_hresult(windows::core::HRESULT(
+            0x80004005u32 as i32,
+        )))
+    }
+}
+pub struct Options {
+    pub camera: String,
+    pub planar: bool,
+    pub gpu: bool,
+    pub blur: Option<u8>,
+}
+pub fn run(
+    options: Options,
+    running: impl Fn() -> bool,
+    mut publish: impl FnMut(&RgbImage, bool),
+) -> Result<()> {
+    let _apt = Apartment::enter()?;
+    let model = if options.planar {
+        models::MODNET
+    } else {
+        models::SELFIE
+    };
+    let mut bytes = Some(model.load()?);
+    if !running() {
+        return Ok(());
+    }
+    let reader = Reader::open(&options.camera).map_err(|_| Issue::Device)?;
+    let mut last = Instant::now();
+    let mut engine = None;
+    let mut frame = RgbImage::default();
+    let mut pixels = Vec::new();
+    while running() {
+        let start = Instant::now();
+        let Ok(sample) = reader.1.TryAcquireLatestFrame() else {
+            if last.elapsed() > Duration::from_secs(5) {
+                return Err(Issue::Device);
+            }
+            thread::sleep(Duration::from_millis(6));
+            continue;
+        };
+        let image = sample
+            .VideoMediaFrame()
+            .and_then(|f| f.SoftwareBitmap())
+            .map_err(|_| Issue::Format)?;
+        let (w, h) = (
+            image.PixelWidth().map_err(|_| Issue::Format)? as u32,
+            image.PixelHeight().map_err(|_| Issue::Format)? as u32,
+        );
+        if let Some(data) = bytes.take() {
+            engine = Some(Engine::new(data, options.planar, options.gpu, (w, h))?);
+            frame = RgbImage::new(w, h);
+            pixels.resize((w * h * 4) as usize, 0u8);
+        }
+        if frame.dimensions() != (w, h) {
+            return Err(Issue::Format);
+        }
+        let buffer = Buffer::Create(pixels.len() as u32).map_err(|_| Issue::Format)?;
+        image
+            .CopyToBuffer(&buffer)
+            .and_then(|_| DataReader::FromBuffer(&buffer)?.ReadBytes(&mut pixels))
+            .map_err(|_| Issue::Format)?;
+        let _ = image.Close();
+        let _ = sample.Close();
+        for (p, c) in frame.pixels_mut().zip(pixels.as_chunks::<4>().0) {
+            p.0 = [c[2], c[1], c[0]];
+        }
+        let processor = engine.as_mut().ok_or(Issue::Model)?;
+        let result = processor.apply(&frame, options.blur)?.clone();
+        if running() {
+            publish(&result, processor.session.gpu);
+        }
+        last = Instant::now();
+        thread::sleep(Duration::from_millis(33).saturating_sub(start.elapsed()));
+    }
+    Ok(())
+}

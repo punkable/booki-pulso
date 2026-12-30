@@ -3,11 +3,11 @@ use super::*;
 use booki_pulse::denoise;
 use wasapi::{DeviceEnumerator, Direction};
 type Run = unsafe extern "C" fn(Handle, *const *const f32, *mut *mut f32, u32, u32) -> i32;
-struct Voice {
+pub(super) struct Voice {
     handle: Handle,
     run: Run,
     destroy: unsafe extern "C" fn(Handle) -> i32,
-    size: usize,
+    pub(super) size: usize,
     _dll: Dll,
 }
 impl Drop for Voice {
@@ -18,7 +18,7 @@ impl Drop for Voice {
     }
 }
 impl Voice {
-    fn new(dir: &Path) -> Result<Self> {
+    pub(super) fn new(dir: &Path) -> Result<Self> {
         let dll = Dll::load(&dir.join("NVAudioEffects.dll"))?;
         let path = model(&dir.join("models/denoiser_48k.trtpkg"))?;
         // NVIDIA AFX Windows API. AFX owns the handle and writes one block
@@ -77,7 +77,7 @@ impl Voice {
             Ok(effect)
         }
     }
-    fn run_block(&mut self, input: &[f32], out: &mut [f32]) -> Result<()> {
+    pub(super) fn run_block(&mut self, input: &[f32], out: &mut [f32]) -> Result<()> {
         if input.len() != self.size || out.len() != self.size {
             return Err(Issue::Format);
         }

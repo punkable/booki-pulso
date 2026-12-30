@@ -4,11 +4,11 @@ use booki_pulse::inputs;
 use booki_pulse::inputs::Input;
 use sha2::{Digest, Sha256};
 use wasapi::{Device, DeviceEnumerator, Direction, Role};
-fn key(d: &Device) -> Result<String> {
+pub(super) fn key(d: &Device) -> Result<String> {
     let id = d.get_id().map_err(|_| Issue::Device)?;
     Ok(format!("{:x}", Sha256::digest(id.as_bytes())))
 }
-fn eligible(d: &Device) -> bool {
+pub(super) fn eligible(d: &Device) -> bool {
     let Ok(a) = d.get_interface_friendlyname() else {
         return false;
     };
@@ -25,7 +25,7 @@ fn eligible(d: &Device) -> bool {
     .iter()
     .any(|bad| names.contains(bad))
 }
-fn all(devices: &DeviceEnumerator) -> Result<Vec<Device>> {
+pub(super) fn all(devices: &DeviceEnumerator) -> Result<Vec<Device>> {
     let set = devices
         .get_device_collection(Direction::Capture)
         .map_err(|_| Issue::Device)?;
@@ -147,4 +147,22 @@ pub fn meter() -> Result<()> {
     }
     println!("PEAK {}", (peak.min(1.) * 32768.).round() as u32);
     Ok(())
+}
+
+#[cfg(feature = "live")]
+pub(super) fn devices(direction: Direction) -> Result<Vec<(String, String)>> {
+    let devices = DeviceEnumerator::new().map_err(|_| Issue::Device)?;
+    let set = devices
+        .get_device_collection(direction)
+        .map_err(|_| Issue::Device)?;
+    let mut found = Vec::new();
+    for i in 0..set.get_nbr_devices().map_err(|_| Issue::Device)?.min(128) {
+        if let Ok(device) = set.get_device_at_index(i)
+            && eligible(&device)
+            && let (Ok(id), Ok(name)) = (key(&device), device.get_friendlyname())
+        {
+            found.push((inputs::label(&name), id));
+        }
+    }
+    Ok(found)
 }
