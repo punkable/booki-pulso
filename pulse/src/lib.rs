@@ -148,3 +148,97 @@ mod tests {
         }
     }
 }
+
+/// WASAPI packets are not necessarily the same size as an AFX block.
+/// Accumulate exactly one block and pass only the filtered samples to the sink.
+#[cfg(feature = "vb-cable")]
+pub struct Blocks {
+    input: Vec<f32>,
+    filtered: Vec<f32>,
+    used: usize,
+}
+
+#[cfg(feature = "vb-cable")]
+impl Blocks {
+    pub fn new(size: usize) -> Result<Self> {
+        if !matches!(size, 480 | 960) {
+            return Err(Issue::Format);
+        }
+        Ok(Self {
+            input: vec![0.; size],
+            filtered: vec![0.; size],
+            used: 0,
+        })
+    }
+
+    pub fn feed(
+        &mut self,
+        bytes: &[u8],
+        mut process: impl FnMut(&[f32], &mut [f32]) -> Result<()>,
+        mut send: impl FnMut(&[f32]) -> Result<()>,
+    ) -> Result<()> {
+        let (samples, tail) = bytes.as_chunks::<4>();
+        if !tail.is_empty() {
+            return Err(Issue::Format);
+        }
+        for sample in samples {
+            self.input[self.used] = f32::from_le_bytes(*sample);
+            self.used += 1;
+            if self.used == self.input.len() {
+                self.used = 0;
+                denoise(&self.input, &mut self.filtered, &mut process)?;
+                send(&self.filtered)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "vb-cable"))]
+mod stream_tests {
+    use super::*;
+    #[test]
+    fn uneven_packets_preserve_sequence_and_only_send_processed_audio() {
+        let mut blocks = Blocks::new(480).unwrap();
+        let mut sent = Vec::new();
+        let bytes: Vec<_> = (0..999)
+            .flat_map(|i| (i as f32 / 1000.).to_le_bytes())
+            .collect();
+        for packet in bytes.chunks(4 * 213) {
+            blocks
+                .feed(
+                    packet,
+                    |src, dst| {
+                        for (x, y) in src.iter().zip(dst) {
+                            *y = -*x;
+                        }
+                        Ok(())
+                    },
+                    |block| {
+                        sent.extend_from_slice(block);
+                        Ok(())
+                    },
+                )
+                .unwrap();
+        }
+        assert_eq!(sent.len(), 960);
+        for (i, x) in sent.iter().enumerate() {
+            assert_eq!(*x, -(i as f32 / 1000.));
+        }
+    }
+    #[test]
+    fn no_audio_on_engine_failure_or_malformed_packets() {
+        let mut blocks = Blocks::new(960).unwrap();
+        for n in [1, 3840] {
+            assert!(
+                blocks
+                    .feed(
+                        &vec![0; n],
+                        |_, _| Err(Issue::Processing),
+                        |_| panic!("unfiltered")
+                    )
+                    .is_err()
+            );
+        }
+    }
+}

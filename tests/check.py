@@ -13,6 +13,9 @@ assert invoke("--booki-protocol") == (0, ["booki-pulse 2 0.2.0-alpha.1"])
 assert invoke("--primary") == (1, ["ERROR USAGE"])
 status, lines = invoke("--check")
 assert status == 0 and lines[0] == "AFX MISSING VFX MISSING"
+assert lines[1] in ("BROADCAST_BRIDGE_FILE 0", "BROADCAST_BRIDGE_FILE 1")
+assert lines[2] == "AUDIO_UNKNOWN" or lines[2].split()[::2] == ["MIC", "BROADCAST_MIC", "CABLE"]
+assert invoke("--live-mic") == (1, ["ERROR USAGE"])
 for fx in ("mic", "blur", "green"):
     status, lines = invoke("--probe", fx)
     assert status == 1 and lines[-1] == "ERROR MISSING"

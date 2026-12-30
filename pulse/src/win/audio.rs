@@ -73,15 +73,13 @@ impl Voice {
             Ok(effect)
         }
     }
-    fn process(&mut self, src: &[f32], dst: &mut [f32]) -> Result<()> {
-        denoise(src, dst, |input, out| {
-            if input.len() != self.size {
-                return Err(Issue::Format);
-            }
-            let source = input.as_ptr();
-            let mut target = out.as_mut_ptr();
-            ok(unsafe { (self.run)(self.handle, &source, &mut target, self.size as u32, 1) })
-        })
+    fn run_block(&mut self, input: &[f32], out: &mut [f32]) -> Result<()> {
+        if input.len() != self.size || out.len() != self.size {
+            return Err(Issue::Format);
+        }
+        let source = input.as_ptr();
+        let mut target = out.as_mut_ptr();
+        ok(unsafe { (self.run)(self.handle, &source, &mut target, self.size as u32, 1) })
     }
 }
 pub(super) fn test(dir: &Path) -> Result<()> {
@@ -94,29 +92,201 @@ pub(super) fn test(dir: &Path) -> Result<()> {
         if i % 10 == 0 {
             input[10] = 0.05;
         }
-        voice.process(&input, &mut output)?;
+        denoise(&input, &mut output, |src, dst| voice.run_block(src, dst))?;
     }
     usage("ACTIVE");
     Ok(())
 }
 
 /// The check only enumerates endpoints. Never open or record a microphone.
-pub(super) fn endpoints() -> Result<(bool, bool)> {
+pub(super) fn endpoints() -> Result<(bool, bool, bool)> {
     windows_core::init_mta().map_err(|_| Issue::Device)?;
     let devices = DeviceEnumerator::new().map_err(|_| Issue::Device)?;
     let mic = devices.get_default_device(Direction::Capture).is_ok();
+    let inputs = devices
+        .get_device_collection(Direction::Capture)
+        .map_err(|_| Issue::Device)?;
+    let broadcast = (0..inputs.get_nbr_devices().map_err(|_| Issue::Device)?).any(|i| {
+        inputs
+            .get_device_at_index(i)
+            .is_ok_and(|d| is_broadcast(&d))
+    });
     let outputs = devices
         .get_device_collection(Direction::Render)
         .map_err(|_| Issue::Device)?;
     let cable = (0..outputs.get_nbr_devices().map_err(|_| Issue::Device)?).any(|i| {
         outputs
             .get_device_at_index(i)
-            .and_then(|d| d.get_friendlyname())
-            .is_ok_and(|s| cable_input(&s))
+            .is_ok_and(|d| cable_input(&d))
     });
-    Ok((mic, cable))
+    Ok((mic, broadcast, cable))
 }
-fn cable_input(s: &str) -> bool {
-    s.to_ascii_lowercase()
-        .starts_with("cable input (vb-audio virtual cable")
+fn is_broadcast(d: &wasapi::Device) -> bool {
+    [d.get_interface_friendlyname(), d.get_friendlyname()]
+        .into_iter()
+        .flatten()
+        .any(|s| s.to_ascii_lowercase().contains("nvidia broadcast"))
+}
+fn cable_input(d: &wasapi::Device) -> bool {
+    d.get_interface_friendlyname()
+        .is_ok_and(|s| s.eq_ignore_ascii_case("VB-Audio Virtual Cable"))
+        && d.get_friendlyname()
+            .is_ok_and(|s| s.eq_ignore_ascii_case("CABLE Input (VB-Audio Virtual Cable)"))
+}
+
+#[cfg(feature = "vb-cable")]
+impl From<wasapi::WasapiError> for AudioFailure {
+    fn from(_: wasapi::WasapiError) -> Self {
+        Self(Issue::Device)
+    }
+}
+#[cfg(feature = "vb-cable")]
+struct AudioFailure(Issue);
+#[cfg(feature = "vb-cable")]
+impl From<Issue> for AudioFailure {
+    fn from(e: Issue) -> Self {
+        Self(e)
+    }
+}
+
+#[cfg(feature = "vb-cable")]
+pub(super) fn live(dir: &Path) -> Result<()> {
+    windows_core::init_mta().map_err(|_| Issue::Device)?;
+    route(dir).map_err(|e| e.0)
+}
+
+#[cfg(feature = "vb-cable")]
+fn route(dir: &Path) -> std::result::Result<(), AudioFailure> {
+    use std::{io, sync::mpsc, thread};
+    use wasapi::{SampleType, StreamMode, WaveFormat};
+    let devices = DeviceEnumerator::new()?;
+    let mic = devices.get_default_device(Direction::Capture)?;
+    if is_broadcast(&mic)
+        || mic
+            .get_interface_friendlyname()?
+            .to_ascii_lowercase()
+            .contains("vb-audio")
+        || mic
+            .get_friendlyname()?
+            .to_ascii_lowercase()
+            .starts_with("cable ")
+    {
+        return Err(Issue::Device.into());
+    }
+    let outputs = devices.get_device_collection(Direction::Render)?;
+    let mut destination = None;
+    for i in 0..outputs.get_nbr_devices()? {
+        let d = outputs.get_device_at_index(i)?;
+        if cable_input(&d) {
+            if destination.is_some() {
+                return Err(Issue::Device.into());
+            }
+            destination = Some(d);
+        }
+    }
+    let cable = destination.ok_or(Issue::Device)?;
+    // Display the selected input only to the attached local console.
+    let label: String = mic
+        .get_friendlyname()?
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(90)
+        .collect();
+    println!("Pulse · Entrada: {label} → NVIDIA → CABLE Input");
+    println!("Las aplicaciones que escuchen CABLE Output recibirán tu voz. No se guarda audio.");
+    println!("Para activar escribe PULSE y pulsa Intro. Para cancelar pulsa solo Intro.");
+    let mut line = String::new();
+    io::stdin().read_line(&mut line).map_err(|_| Issue::Usage)?;
+    if line.trim() != "PULSE" {
+        return Ok(());
+    }
+    let mut voice = Voice::new(dir)?;
+    let mut blocks = booki_pulse::Blocks::new(voice.size)?;
+    let mut capture = mic.get_iaudioclient()?;
+    let mut render = cable.get_iaudioclient()?;
+    let mono = WaveFormat::new(32, 32, SampleType::Float, 48000, 1, None);
+    let stereo = WaveFormat::new(32, 32, SampleType::Float, 48000, 2, None);
+    capture.initialize_client(
+        &mono,
+        Direction::Capture,
+        StreamMode::EventsShared {
+            autoconvert: true,
+            buffer_duration_hns: 400_000,
+        },
+        None,
+    )?;
+    let event = capture.set_get_eventhandle()?;
+    render.initialize_client(
+        &stereo,
+        Direction::Render,
+        StreamMode::PollingShared {
+            autoconvert: true,
+            buffer_duration_hns: 400_000,
+        },
+        None,
+    )?;
+    let source = capture.get_audiocaptureclient()?;
+    let sink = render.get_audiorenderclient()?;
+    let frames = capture.get_buffer_size()? as usize;
+    if !(1..=48000).contains(&frames) || (render.get_buffer_size()? as usize) < voice.size {
+        return Err(Issue::Format.into());
+    }
+    let mut packet = vec![0u8; frames * 4];
+    let mut stereo_packet = vec![0u8; voice.size * 8];
+    let (stop, signal) = mpsc::channel();
+    let _reader = thread::spawn(move || {
+        let _ = io::stdin().read_line(&mut String::new());
+        let _ = stop.send(());
+    });
+    println!("Micrófono en directo · Intro para detener");
+    usage("LOADED");
+    render.start_stream()?;
+    capture.start_stream()?;
+    let mut first = true;
+    let running = || matches!(signal.try_recv(), Err(mpsc::TryRecvError::Empty));
+    let result = (|| -> std::result::Result<(), AudioFailure> {
+        while running() {
+            event.wait_for_event(1000)?;
+            while running() && source.get_next_packet_size()?.unwrap_or_default() > 0 {
+                let (count, info) = source.read_from_device(&mut packet)?;
+                if count == 0 {
+                    break;
+                }
+                if !first && info.flags.data_discontinuity {
+                    return Err(Issue::Device.into());
+                }
+                first = false;
+                blocks.feed(
+                    &packet[..count as usize * 4],
+                    |src, dst| voice.run_block(src, dst),
+                    |processed| {
+                        // No queue growth on clock drift. Drop a late block instead of
+                        // replaying stale voice, and never route to default speakers.
+                        if render
+                            .get_available_space_in_frames()
+                            .map_err(|_| Issue::Device)?
+                            < processed.len() as u32
+                        {
+                            return Ok(());
+                        }
+                        for (value, pair) in processed
+                            .iter()
+                            .zip(stereo_packet.as_chunks_mut::<8>().0.iter_mut())
+                        {
+                            let bytes = value.to_le_bytes();
+                            pair[..4].copy_from_slice(&bytes);
+                            pair[4..].copy_from_slice(&bytes);
+                        }
+                        sink.write_to_device(&stereo_packet, None)
+                            .map_err(|_| Issue::Device)
+                    },
+                )?;
+            }
+        }
+        Ok(())
+    })();
+    let _ = capture.stop_stream();
+    let _ = render.stop_stream();
+    usage("STOPPED");
+    result
 }

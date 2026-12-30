@@ -20,7 +20,7 @@ type Handle = *mut c_void;
 type Key = *const std::ffi::c_char;
 // Restrict loading to the vendor's system installation. Ignore the current
 // directory, PATH, user-controlled SDK overrides and project directories.
-fn root(effect: Effect) -> Result<PathBuf> {
+fn program_files() -> Result<PathBuf> {
     let mut buf = null_mut();
     let hr = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, null_mut(), &mut buf) };
     if hr < 0 || buf.is_null() {
@@ -35,6 +35,10 @@ fn root(effect: Effect) -> Result<PathBuf> {
         CoTaskMemFree(buf.cast());
         PathBuf::from(path)
     };
+    Ok(path)
+}
+fn root(effect: Effect) -> Result<PathBuf> {
+    let path = program_files()?;
     let base = path.canonicalize().map_err(|_| Issue::NotInstalled)?;
     let vendor = path.join("NVIDIA Corporation");
     let dir = vendor.join(if effect == Effect::Mic {
@@ -84,8 +88,19 @@ pub fn check() {
         present(Effect::Mic),
         present(Effect::Green)
     );
-    if let Ok((mic, cable)) = audio::endpoints() {
-        println!("MIC {} CABLE {}", mic as u8, cable as u8);
+    // Detect the official local bridge without launching it or reading settings.
+    let bridge = program_files().is_ok_and(|base| {
+        base.join("NVIDIA Corporation/NVIDIA Broadcast/NvBroadcastMCP.exe")
+            .is_file()
+    });
+    println!("BROADCAST_BRIDGE_FILE {}", bridge as u8);
+    if let Ok((mic, broadcast, cable)) = audio::endpoints() {
+        println!(
+            "MIC {} BROADCAST_MIC {} CABLE {}",
+            mic as u8, broadcast as u8, cable as u8
+        );
+    } else {
+        println!("AUDIO_UNKNOWN");
     }
 }
 fn wide(path: &Path) -> Vec<u16> {
@@ -175,4 +190,15 @@ pub fn probe(fx: Effect) -> Result<()> {
     }
     println!("OK");
     Ok(())
+}
+
+#[cfg(feature = "vb-cable")]
+pub fn live_mic() -> Result<()> {
+    use std::io::{IsTerminal, stdin, stdout};
+    if !stdin().is_terminal() || !stdout().is_terminal() {
+        return Err(Issue::Usage);
+    }
+    let dir = root(Effect::Mic)?;
+    restrict(&dir)?;
+    audio::live(&dir)
 }

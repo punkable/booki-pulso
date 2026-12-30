@@ -30,3 +30,15 @@ Para que otras aplicaciones puedan recibir los efectos hacen falta una [fuente M
 - [Licencia del SDK de NVIDIA Maxine](https://developer.nvidia.com/maxine-sdk-license)
 
 Antes de distribuir hay que verificar las condiciones y la atribución de las versiones instaladas. NVIDIA Broadcast y los SDK son productos de NVIDIA. Pulse es un proyecto independiente.
+
+## Dispositivos de Windows
+
+El diagnóstico `--check` muestra si encuentra el archivo del puente oficial de Broadcast en la ruta habitual (`BROADCAST_BRIDGE_FILE`) y una entrada de audio activa con el nombre de Broadcast (`BROADCAST_MIC`). Son indicios independientes. No se ejecuta el puente, no se conecta al servidor ni se consulta la configuración de Broadcast. Un 1 no garantiza que el efecto esté activo. `MIC` solo indica que hay un dispositivo de captura predeterminado. `AUDIO_UNKNOWN` indica que falló la consulta.
+
+- [Broadcast 2.2](https://www.nvidia.com/en-us/geforce/guides/broadcast-app-setup-guide/) ofrece control local por MCP con la aplicación en ejecución. NVIDIA documenta ajustes de efectos y selección de dispositivos. No documenta una entrada para entregar al micrófono virtual muestras arbitrarias procesadas por Pulse. El control remoto tampoco garantiza silencio si Broadcast pierde el efecto.
+- El motor independiente usa los SDK de NVIDIA directamente. Para un dispositivo de captura de audio disponible en todo Windows se necesita una ruta de audio instalada. Un [controlador nuevo de modo kernel](https://learn.microsoft.com/windows-hardware/drivers/install/kernel-mode-code-signing-policy--windows-vista-and-later-) necesita firma para distribuirse en Windows 11. No se extraen controladores de Broadcast.
+- El objetivo de privacidad para las salidas propias es silenciar u ocultar el canal afectado cuando el motor falle. Solo podrá volver a emitir al recibir datos procesados válidos. El diagnóstico todavía no implementa una cámara virtual ni la reconexión automática.
+
+### Experimento opcional de desarrollo
+
+La prueba de audio real queda fuera del binario normal y de Booki. Solo si ya dispones de [VB-CABLE](https://vb-audio.com/Cable/) y Audio Effects, puedes compilar desde el código con `cargo run --locked --release --features vb-cable -- --live-mic`. No instala ni distribuye controladores. Revisa la entrada que muestra la consola local. Solo tras escribir `PULSE` se abre ese dispositivo y se dirige la voz procesada a CABLE Input. Cualquier aplicación que escuche CABLE Output podrá recibirla. Pulsa Intro para terminar. Si se produce un error, la prueba termina sin enviar voz sin filtrar. El experimento requiere el nombre estándar de VB-CABLE, no se reconecta automáticamente y aún requiere validación en una RTX física.

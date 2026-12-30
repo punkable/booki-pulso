@@ -7,6 +7,8 @@ fn app() -> Result<()> {
         [arg] if arg == "--booki-protocol" => {
             println!("booki-pulse 2 {}", env!("CARGO_PKG_VERSION"))
         }
+        #[cfg(all(windows, feature = "vb-cable"))]
+        [arg] if arg == "--live-mic" => win::live_mic()?,
         [arg] if arg == "--check" => {
             #[cfg(windows)]
             win::check();
