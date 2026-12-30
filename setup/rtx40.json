@@ -1,0 +1,12 @@
+{
+  "AFX": {
+    "url": "https://international.download.nvidia.com/Windows/broadcast/sdk/AFX/2025-01-21_NVIDIA_AFX_SDK_Win_v1.6.1.2-GA_Ada.exe",
+    "bytes": 706540584,
+    "sha256": "7121f7c494318804812c61f60d93bac2f7bf723c616359b37a6d6f25ab752002"
+  },
+  "VFX": {
+    "url": "https://international.download.nvidia.com/Windows/broadcast/sdk/VFX/nvidia_video_effects_sdk_installer_v0.7.6_ada.exe",
+    "bytes": 767555072,
+    "sha256": "4761fe1579e82de6d45efec8dc09492cf2cc601867269955e129707ac8ea8546"
+  }
+}

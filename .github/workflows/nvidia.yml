@@ -1,0 +1,38 @@
+name: NVIDIA RTX 40 package checks
+on:
+  push:
+    branches: [feature/pulse-rtx]
+    paths: [setup/rtx40.json, .github/workflows/nvidia.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [AFX, VFX]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify package without installing or publishing
+        shell: pwsh
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $catalog = Get-Content -Raw setup/rtx40.json | ConvertFrom-Json -AsHashtable
+          $package = $catalog[$env:ENGINE]
+          if (!$package.url.StartsWith("https://international.download.nvidia.com/Windows/broadcast/sdk/$env:ENGINE/")) { throw 'Unexpected source' }
+          $out = Join-Path $env:RUNNER_TEMP "$env:ENGINE.exe"
+          curl.exe --proto '=https' --fail --silent --show-error --max-time 360 --max-filesize $package.bytes -o $out $package.url
+          if ($LASTEXITCODE -or ((Get-Item $out).Length -ne $package.bytes)) { throw 'Unexpected package size' }
+          if ((Get-FileHash $out).Hash -ne $package.sha256) { throw 'Unrecognized package' }
+          $signature = Get-AuthenticodeSignature -LiteralPath $out
+          if ($signature.Status -ne 'Valid') { throw "Invalid signature ($($signature.Status))" }
+          $publisher = $signature.SignerCertificate.GetNameInfo('SimpleName', $false)
+          if ($publisher -ne 'NVIDIA Corporation') { throw 'Unexpected publisher' }
+          Write-Host "$env:ENGINE verified and signed by $publisher"
