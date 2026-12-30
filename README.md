@@ -35,6 +35,8 @@ El programa solo publica resultados procesados al compartir. Si el filtro falla,
 
 [Microsoft documenta](https://learn.microsoft.com/windows/ai/studio-effects/) qué equipos admiten los efectos del sistema y por qué solo el usuario puede cambiar sus valores predeterminados. Una GPU RTX por sí sola no garantiza que estén disponibles.
 
+[Evaluación del procesamiento en la cámara física sin Studio Effects](camera/PHYSICAL.md).
+
 ## Fluidez y luz
 
 - **30 fps** es la opción inicial. **60 fps** intenta seleccionar 720p a 60 o 59,94 fps antes de abrir la webcam. Requiere control exclusivo para cambiar el formato. Si falla el intento se abre la misma cámara en modo compartido. Para cambiar la velocidad apaga primero la cámara.
