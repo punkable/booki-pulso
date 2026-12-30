@@ -229,7 +229,7 @@ pub struct Options {
     pub camera: String,
     pub planar: bool,
     pub gpu: bool,
-    pub blur: Option<u8>,
+    pub effect: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 pub fn run(
     options: Options,
@@ -289,7 +289,12 @@ pub fn run(
             p.0 = [c[2], c[1], c[0]];
         }
         let processor = engine.as_mut().ok_or(Issue::Model)?;
-        let (result, gpu) = processor.apply(&frame, options.blur)?;
+        let blur = match options.effect.load(std::sync::atomic::Ordering::Acquire) {
+            0 => Some(2),
+            1 => Some(5),
+            _ => None,
+        };
+        let (result, gpu) = processor.apply(&frame, blur)?;
         if running() {
             publish(result, gpu);
         }

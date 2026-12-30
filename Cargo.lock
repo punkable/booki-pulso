@@ -85,6 +85,7 @@ dependencies = [
  "wasapi",
  "windows",
  "windows-core 0.101.0",
+ "windows-numerics",
  "windows-sys",
 ]
 

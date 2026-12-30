@@ -20,10 +20,13 @@ use windows_sys::Win32::{
     UI::{Controls::*, Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::*},
 };
 
-const WIDTH: i32 = 944;
-const HEIGHT: i32 = 614;
+mod paint;
+const WIDTH: i32 = 1000;
+const HEIGHT: i32 = 676;
 const CAM: i32 = 101;
-const EFFECT: i32 = 102;
+const SOFT: i32 = 115;
+const STRONG: i32 = 116;
+const GREEN: i32 = 117;
 const QUALITY: i32 = 103;
 const GPU: i32 = 104;
 const MIC: i32 = 105;
@@ -34,13 +37,13 @@ const AUDIO: i32 = 111;
 const REFRESH: i32 = 112;
 const CABLE: i32 = 113;
 const SHARE: i32 = 114;
-const CAM_CONTROLS: [i32; 4] = [CAM, EFFECT, QUALITY, GPU];
+const CAM_CONTROLS: [i32; 3] = [CAM, QUALITY, GPU];
 const MIC_CONTROLS: [i32; 3] = [MIC, ENGINE, DEST];
-const BG: u32 = 0x18191c;
-const CARD: u32 = 0x25262a;
+const BG: u32 = 0x202020;
+const CARD: u32 = 0x292929;
 const INK: u32 = 0xf4f3f1;
 const SUB: u32 = 0xbebec6;
-const GOLD: u32 = 0xeeb479;
+const GOLD: u32 = 0xe5af7b;
 const MINT: u32 = 0x63d6ab;
 type Devices = Vec<(String, String)>;
 struct Sources {
@@ -138,15 +141,10 @@ struct Panel {
     cam_note: String,
     mic_note: String,
     fixture: bool,
-    regular: HFONT,
-    bold: HFONT,
-    title: HFONT,
+    effect: Arc<AtomicU32>,
 }
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(Some(0)).collect()
-}
-fn color(rgb: u32) -> u32 {
-    rgb.swap_bytes() >> 8
 }
 fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
     RECT {
@@ -156,55 +154,85 @@ fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
         bottom: y + h,
     }
 }
-unsafe fn block(dc: HDC, r: RECT, c: u32) {
-    let brush = CreateSolidBrush(color(c));
-    FillRect(dc, &r, brush);
-    DeleteObject(brush);
-}
-unsafe fn text(dc: HDC, font: HFONT, s: &str, mut r: RECT, c: u32, align: u32) {
-    let old = SelectObject(dc, font);
-    SetTextColor(dc, color(c));
-    SetBkMode(dc, TRANSPARENT as i32);
-    DrawTextW(
-        dc,
-        wide(s).as_ptr(),
-        -1,
-        &mut r,
-        align | DT_NOPREFIX | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS,
-    );
-    SelectObject(dc, old);
-}
-unsafe fn font(height: i32, weight: i32) -> HFONT {
-    CreateFontW(
-        -height,
-        0,
-        0,
-        0,
-        weight,
-        0,
-        0,
-        0,
-        1,
-        0,
-        0,
-        5,
-        0,
-        wide("Segoe UI").as_ptr(),
-    )
-}
 unsafe fn control(hwnd: HWND, id: i32) -> HWND {
     GetDlgItem(hwnd, id)
 }
-unsafe fn index(hwnd: HWND, id: i32) -> usize {
-    SendMessageW(control(hwnd, id), CB_GETCURSEL, 0, 0) as usize
+#[derive(Clone)]
+struct Choice {
+    items: Vec<String>,
+    current: usize,
+}
+thread_local! {static CHOICES:std::cell::RefCell<std::collections::BTreeMap<i32,Choice>>=const{std::cell::RefCell::new(std::collections::BTreeMap::new())};}
+fn index(_: HWND, id: i32) -> usize {
+    CHOICES.with(|m| m.borrow().get(&id).map_or(usize::MAX, |c| c.current))
 }
 unsafe fn options(hwnd: HWND, id: i32, labels: &[&str], selected: usize) {
-    let combo = control(hwnd, id);
-    SendMessageW(combo, CB_RESETCONTENT, 0, 0);
-    for label in labels {
-        SendMessageW(combo, CB_ADDSTRING, 0, wide(label).as_ptr() as isize);
+    CHOICES.with(|m| {
+        m.borrow_mut().insert(
+            id,
+            Choice {
+                items: labels.iter().map(|s| s.to_string()).collect(),
+                current: selected,
+            },
+        )
+    });
+    caption(
+        hwnd,
+        id,
+        labels
+            .get(selected)
+            .copied()
+            .unwrap_or("Elige un dispositivo"),
+    );
+}
+unsafe fn picker(hwnd: HWND, id: i32) {
+    let Some(choice) = CHOICES.with(|m| m.borrow().get(&id).cloned()) else {
+        return;
+    };
+    let menu = CreatePopupMenu();
+    if menu.is_null() {
+        return;
     }
-    SendMessageW(combo, CB_SETCURSEL, selected, 0);
+    for (i, label) in choice.items.iter().enumerate() {
+        AppendMenuW(
+            menu,
+            if choice.current == i {
+                MF_CHECKED
+            } else {
+                MF_STRING
+            },
+            i + 1,
+            wide(&label.replace('&', "&&")).as_ptr(),
+        );
+    }
+    let mut r = RECT::default();
+    GetWindowRect(control(hwnd, id), &mut r);
+    let selected = TrackPopupMenu(
+        menu,
+        TPM_RETURNCMD | TPM_NONOTIFY,
+        r.left,
+        r.bottom,
+        0,
+        hwnd,
+        null(),
+    );
+    DestroyMenu(menu);
+    if selected > 0 {
+        let i = selected as usize - 1;
+        if let Some(label) = choice.items.get(i) {
+            CHOICES.with(|m| {
+                if let Some(c) = m.borrow_mut().get_mut(&id) {
+                    c.current = i;
+                }
+            });
+            caption(hwnd, id, label);
+        }
+    }
+}
+unsafe fn mark(hwnd: HWND, id: i32, on: bool) {
+    let item = control(hwnd, id);
+    SetWindowLongPtrW(item, GWLP_USERDATA, on as isize);
+    InvalidateRect(item, null(), 0);
 }
 unsafe fn enable(hwnd: HWND, ids: &[i32], on: bool) {
     for id in ids {
@@ -234,6 +262,22 @@ fn error(e: Issue, cam: bool) -> String {
     .into()
 }
 
+const BUTTONS: &[(i32, i32, i32, i32, i32, &str)] = &[
+    (QUALITY, 266, 21, 192, 40, "Modelo"),
+    (GPU, 466, 21, 156, 40, "Procesamiento"),
+    (REFRESH, 824, 21, 152, 40, "Actualizar lista"),
+    (CAM, 232, 101, 348, 40, "Cámara"),
+    (SOFT, 44, 493, 176, 39, "Difuso suave"),
+    (STRONG, 224, 493, 176, 39, "Difuso intenso"),
+    (GREEN, 404, 493, 176, 39, "Fondo verde"),
+    (VIDEO, 44, 551, 220, 45, "Encender cámara"),
+    (SHARE, 274, 551, 306, 45, "Compartir · OBS Virtual Camera"),
+    (MIC, 636, 154, 320, 40, "Micrófono"),
+    (ENGINE, 636, 365, 320, 40, "Filtro de voz"),
+    (DEST, 636, 444, 320, 40, "Salida de voz"),
+    (AUDIO, 636, 551, 320, 45, "Probar micrófono"),
+    (CABLE, 778, 628, 198, 38, "Configurar audio"),
+];
 impl Panel {
     unsafe fn new(hwnd: HWND, fixture: bool) -> Self {
         let mut p = Self {
@@ -256,37 +300,14 @@ impl Panel {
             fixture,
             cam_note: "Cámara apagada".into(),
             mic_note: "Micrófono apagado".into(),
-            regular: font(15, 400),
-            bold: font(16, 600),
-            title: font(26, 700),
+            effect: Arc::new(AtomicU32::new(0)),
         };
-        for (id, x, y, w, h, label) in [
-            (CAM, 38, 113, 504, 260, "Cámara"),
-            (EFFECT, 38, 465, 182, 180, "Fondo"),
-            (QUALITY, 230, 465, 162, 180, "Modelo"),
-            (GPU, 402, 465, 140, 180, "Procesamiento"),
-            (MIC, 594, 145, 312, 260, "Micrófono"),
-            (ENGINE, 594, 211, 312, 220, "Filtro"),
-            (DEST, 594, 277, 312, 240, "Salida"),
-            (VIDEO, 38, 528, 199, 40, "Encender cámara"),
-            (SHARE, 252, 528, 290, 40, "Compartir · OBS Virtual Camera"),
-            (AUDIO, 594, 458, 312, 40, "Probar micrófono"),
-            (REFRESH, 739, 17, 183, 33, "Actualizar dispositivos"),
-            (CABLE, 594, 532, 312, 36, "Dispositivos de sonido"),
-        ] {
-            let button = id >= VIDEO;
+        for &(id, x, y, w, h, label) in BUTTONS {
             let item = CreateWindowExW(
                 0,
-                wide(if button { "BUTTON" } else { "COMBOBOX" }).as_ptr(),
+                wide("BUTTON").as_ptr(),
                 wide(label).as_ptr(),
-                WS_CHILD
-                    | WS_VISIBLE
-                    | WS_TABSTOP
-                    | if button {
-                        BS_OWNERDRAW as u32
-                    } else {
-                        (CBS_DROPDOWNLIST | CBS_OWNERDRAWFIXED | CBS_HASSTRINGS) as u32 | WS_VSCROLL
-                    },
+                WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_OWNERDRAW as u32,
                 x,
                 y,
                 w,
@@ -296,23 +317,20 @@ impl Panel {
                 GetModuleHandleW(null()),
                 null(),
             );
-            SendMessageW(item, WM_SETFONT, p.regular as usize, 1);
-            if !button {
-                SendMessageW(item, CB_SETITEMHEIGHT, usize::MAX, 25);
-                SendMessageW(item, CB_SETITEMHEIGHT, 0, 26);
+            if !item.is_null() {
+                SetWindowLongPtrW(item, GWLP_USERDATA, (id == SOFT) as isize);
             }
         }
         options(
             hwnd,
-            EFFECT,
-            &["Difuso suave", "Difuso intenso", "Verde"],
+            QUALITY,
+            &["Fondo ligero · 437 KiB", "Más detalle · 25 MiB"],
             0,
         );
-        options(hwnd, QUALITY, &["Ligero · 437 KiB", "MODNet · 25 MiB"], 0);
-        options(hwnd, GPU, &["GPU auto", "Solo CPU"], 0);
-        let mut filters = vec!["RNNoise · Ligero"];
+        options(hwnd, GPU, &["GPU automática", "Solo CPU"], 0);
+        let mut filters = vec!["Ligera · RNNoise"];
         if cfg!(feature = "quality") {
-            filters.extend(["DeepFilterNet3 · Suave", "DeepFilterNet3 · Intenso"]);
+            filters.extend(["Equilibrada · DeepFilterNet3", "Intensa · DeepFilterNet3"]);
         }
         if super::root(super::Effect::Mic).is_ok() {
             filters.push("NVIDIA Audio Effects");
@@ -373,7 +391,7 @@ impl Panel {
                 options(hwnd, id, &labels, if self.fixture { 0 } else { active });
             }
         }
-        let mut outputs = vec!["Solo medidores · privado".to_string()];
+        let mut outputs = vec!["Solo niveles · privado".to_string()];
         outputs.extend(
             d.outputs
                 .iter()
@@ -398,11 +416,12 @@ impl Panel {
                 "Configurar audio"
             },
         );
-        enable(hwnd, &[VIDEO], !d.cameras.is_empty() && !self.fixture);
-        enable(hwnd, &[AUDIO], !d.mics.is_empty() && !self.fixture);
+        enable(hwnd, &[VIDEO], !d.cameras.is_empty());
+        enable(hwnd, &[AUDIO], !d.mics.is_empty());
     }
     unsafe fn end_share(&mut self) {
         self.obs = None;
+        mark(self.hwnd, SHARE, false);
         caption(self.hwnd, SHARE, "Compartir · OBS Virtual Camera");
     }
     unsafe fn toggle_share(&mut self) {
@@ -426,6 +445,7 @@ impl Panel {
         self.obs = super::obs::Output::start(slot.w, slot.h);
         drop(slot);
         if self.obs.is_some() {
+            mark(self.hwnd, SHARE, true);
             caption(self.hwnd, SHARE, "Dejar de compartir vídeo");
         } else {
             MessageBoxW(self.hwnd,wide("No se pudo iniciar la salida. Comprueba que OBS Virtual Camera esté instalada y no se esté emitiendo desde otra aplicación.").as_ptr(),wide("Pulse").as_ptr(),MB_ICONINFORMATION);
@@ -448,17 +468,14 @@ impl Panel {
             camera: camera.clone(),
             planar: index(hwnd, QUALITY) == 1,
             gpu: index(hwnd, GPU) == 0,
-            blur: match index(hwnd, EFFECT) {
-                0 => Some(2),
-                1 => Some(5),
-                _ => None,
-            },
+            effect: self.effect.clone(),
         };
         let picture = self.frame.clone();
         self.cam_note = "Preparando el modelo y la cámara…".into();
         enable(hwnd, &CAM_CONTROLS, false);
         enable(hwnd, &[REFRESH], false);
         SetTimer(hwnd, 1, 33, None);
+        mark(hwnd, VIDEO, true);
         caption(hwnd, VIDEO, "Apagar cámara");
         self.cam = Some(Job::new(move |stop| {
             let mut frames = 0;
@@ -529,6 +546,7 @@ impl Panel {
         enable(hwnd, &MIC_CONTROLS, false);
         enable(hwnd, &[REFRESH], false);
         SetTimer(hwnd, 1, 33, None);
+        mark(hwnd, AUDIO, true);
         caption(hwnd, AUDIO, "Detener micrófono");
         self.mic_note = note.into();
         let meters = self.meters.clone();
@@ -570,12 +588,14 @@ impl Panel {
             if cam {
                 self.frame = Arc::new(Mutex::new(Picture::new()));
                 self.cam_note = msg;
+                mark(self.hwnd, VIDEO, false);
                 self.end_share();
                 ShowWindow(control(self.hwnd, SHARE), SW_HIDE);
                 enable(self.hwnd, &CAM_CONTROLS, true);
                 caption(self.hwnd, VIDEO, "Encender cámara");
             } else {
                 self.mic_note = msg;
+                mark(self.hwnd, AUDIO, false);
                 self.levels = [0; 2];
                 enable(self.hwnd, &MIC_CONTROLS, true);
                 self.command(DEST);
@@ -594,7 +614,7 @@ impl Panel {
             for (level, meter) in self.levels.iter_mut().zip(self.meters.iter()) {
                 *level = meter.swap(0, Ordering::Relaxed).max(*level * 7 / 8);
             }
-            InvalidateRect(self.hwnd, &rect(585, 316, 330, 135), 0);
+            InvalidateRect(self.hwnd, &rect(630, 200, 330, 130), 0);
         }
         if self.cam.is_some() {
             if self.has_obs {
@@ -614,172 +634,15 @@ impl Panel {
                     ShowWindow(item, if valid { SW_SHOWNA } else { SW_HIDE });
                 }
             }
-            InvalidateRect(self.hwnd, &rect(34, 151, 512, 277), 0);
+            InvalidateRect(self.hwnd, &rect(40, 150, 544, 310), 0);
         }
     }
 }
 
 impl Panel {
     unsafe fn draw(&self, dc: HDC) {
-        block(dc, rect(0, 0, WIDTH, HEIGHT), BG);
-        block(dc, rect(18, 67, 544, 520), CARD);
-        block(dc, rect(574, 67, 352, 520), CARD);
-        let t = |font, x, y, w, s: &str, c| text(dc, font, s, rect(x, y, w, 24), c, DT_LEFT);
-        t(self.title, 23, 20, 105, "Pulse", GOLD);
-        t(
-            self.regular,
-            108,
-            21,
-            535,
-            if self.fixture {
-                "Prueba de interfaz   /   Imagen pública y niveles de ejemplo"
-            } else {
-                "por Booki    /    Vista previa local"
-            },
-            SUB,
-        );
-        t(self.bold, 38, 80, 300, "Cámara", INK);
-        let pic = self.frame.lock().unwrap_or_else(|e| e.into_inner());
-        let fresh = !pic.pixels.is_empty()
-            && (self.fixture || pic.updated.elapsed() < Duration::from_millis(800));
-        let r = rect(38, 154, 504, 270);
-        block(dc, r, 0x101114);
-        if fresh {
-            let info = BITMAPINFO {
-                bmiHeader: BITMAPINFOHEADER {
-                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                    biWidth: pic.w,
-                    biHeight: -pic.h,
-                    biPlanes: 1,
-                    biBitCount: 32,
-                    biCompression: BI_RGB,
-                    ..Default::default()
-                },
-                ..Default::default()
-            };
-            let scale = (504. / pic.w as f32).min(270. / pic.h as f32);
-            let (w, h) = ((pic.w as f32 * scale) as i32, (pic.h as f32 * scale) as i32);
-            SetStretchBltMode(dc, COLORONCOLOR);
-            StretchDIBits(
-                dc,
-                38 + (504 - w) / 2,
-                154 + (270 - h) / 2,
-                w,
-                h,
-                0,
-                0,
-                pic.w,
-                pic.h,
-                pic.pixels.as_ptr().cast(),
-                &info,
-                DIB_RGB_COLORS,
-                SRCCOPY,
-            );
-            let status = if self.fixture {
-                "WinML · Prueba".into()
-            } else {
-                format!("{} · {} fps", if pic.gpu { "GPU" } else { "CPU" }, pic.fps)
-            };
-            block(dc, rect(47, 163, 156, 26), 0x151718);
-            t(self.regular, 56, 164, 144, &status, MINT);
-        } else {
-            text(
-                dc,
-                self.bold,
-                &self.cam_note,
-                rect(42, 259, 496, 32),
-                INK,
-                DT_CENTER,
-            );
-            text(
-                dc,
-                self.regular,
-                "Primer uso · Se descarga el modelo elegido.",
-                rect(42, 291, 496, 25),
-                SUB,
-                DT_CENTER,
-            );
-        }
-        drop(pic);
-        t(self.regular, 38, 433, 180, "Fondo", SUB);
-        t(self.regular, 230, 433, 160, "Modelo", SUB);
-        t(self.regular, 402, 433, 142, "Procesamiento", SUB);
-        t(
-            self.regular,
-            252,
-            536,
-            294,
-            if self.has_obs {
-                "Solo vista previa"
-            } else {
-                "Vista privada · Sin cámara virtual OBS"
-            },
-            SUB,
-        );
-        t(self.bold, 594, 80, 284, "Micrófono", INK);
-        t(self.regular, 594, 113, 310, "Entrada de voz", SUB);
-        t(self.regular, 594, 181, 310, "Reducción de ruido", SUB);
-        t(
-            self.regular,
-            594,
-            247,
-            310,
-            "Destino de la voz filtrada",
-            SUB,
-        );
-        for (i, label) in ["Entrada", "Filtrada"].into_iter().enumerate() {
-            let y = 323 + 46 * i as i32;
-            let peak = self.levels[i];
-            let db = 20. * (peak as f32 / 32768.).max(0.001).log10();
-            let length = ((db + 60.) / 60. * 312.).round() as i32;
-            t(self.regular, 594, y, 128, label, SUB);
-            text(
-                dc,
-                self.regular,
-                &if peak == 0 {
-                    "— dBFS".into()
-                } else {
-                    format!("{db:.1} dBFS")
-                },
-                rect(765, y, 141, 24),
-                INK,
-                DT_RIGHT,
-            );
-            block(dc, rect(594, y + 27, 312, 6), 0x45474a);
-            block(
-                dc,
-                rect(594, y + 27, length, 6),
-                if peak > 32000 {
-                    0xff735e
-                } else if i == 0 {
-                    GOLD
-                } else {
-                    MINT
-                },
-            );
-        }
-        t(
-            self.regular,
-            594,
-            420,
-            312,
-            &self.mic_note,
-            if self.mic.is_some() { MINT } else { SUB },
-        );
-        t(
-            self.regular,
-            594,
-            504,
-            316,
-            if self.devices.cable {
-                "En otras apps elige CABLE Output."
-            } else {
-                "VB-CABLE solo para compartir en otras apps."
-            },
-            SUB,
-        );
+        let _ = paint::page(self, dc);
     }
-
     unsafe fn command(&mut self, id: i32) {
         if self.fixture {
             return;
@@ -789,6 +652,12 @@ impl Panel {
             SHARE => self.toggle_share(),
             AUDIO => self.toggle_audio(),
             REFRESH => self.refresh(),
+            SOFT | STRONG | GREEN => {
+                self.effect.store((id - SOFT) as u32, Ordering::Release);
+                for fx in [SOFT, STRONG, GREEN] {
+                    mark(self.hwnd, fx, id == fx);
+                }
+            }
 
             DEST => {
                 let i = index(self.hwnd, DEST);
@@ -798,7 +667,7 @@ impl Panel {
                     if i == 0 {
                         "Probar micrófono"
                     } else if i <= self.devices.outputs.len() {
-                        "Escuchar voz"
+                        "Escuchar mi voz"
                     } else {
                         "Compartir voz"
                     },
@@ -807,15 +676,6 @@ impl Panel {
             _ => {}
         }
         InvalidateRect(self.hwnd, null(), 0);
-    }
-}
-impl Drop for Panel {
-    fn drop(&mut self) {
-        unsafe {
-            for font in [self.title, self.regular, self.bold] {
-                DeleteObject(font);
-            }
-        }
     }
 }
 thread_local! {static UI:std::cell::RefCell<Option<Panel>>=const{std::cell::RefCell::new(None)};}
@@ -871,6 +731,21 @@ unsafe fn sound_menu(hwnd: HWND, route: Option<booki_pulse::cable::Route>, extra
         }
     });
 }
+unsafe fn paint_item(dc: HDC, r: RECT, item: HWND, id: i32, state: u32) {
+    let mut buf = [0u16; 210];
+    let n = GetWindowTextW(item, buf.as_mut_ptr(), 210) as usize;
+    let mut pt = POINT::default();
+    let hot = GetCursorPos(&mut pt) != 0 && WindowFromPoint(pt) == item;
+    paint::button(
+        dc,
+        r,
+        id,
+        &String::from_utf16_lossy(&buf[..n]),
+        state,
+        GetWindowLongPtrW(item, GWLP_USERDATA) != 0,
+        hot,
+    );
+}
 unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     match msg {
         WM_COMMAND if w == CABLE as usize => {
@@ -887,7 +762,12 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_COMMAND => {
-            if w >> 16 == 0 || ((w & 65535) as i32 == DEST && w >> 16 == CBN_SELCHANGE as usize) {
+            if w >> 16 == 0 {
+                let id = (w & 65535) as i32;
+                if matches!(id, CAM | QUALITY | GPU | MIC | ENGINE | DEST) {
+                    picker(hwnd, id);
+                }
+
                 UI.with(|u| {
                     if let Ok(mut ui) = u.try_borrow_mut()
                         && let Some(p) = ui.as_mut()
@@ -930,54 +810,14 @@ unsafe extern "system" fn handler(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) ->
             0
         }
         WM_DRAWITEM if l != 0 => {
-            let s = &*(l as *const DRAWITEMSTRUCT);
-            if s.CtlType == ODT_COMBOBOX {
-                let mut area = s.rcItem;
-                let focused = s.itemState & ODS_SELECTED != 0;
-                block(s.hDC, area, if focused { 0x47403b } else { 0x303136 });
-                area.left += 7;
-                area.right -= 4;
-                let choice = if s.itemID == u32::MAX {
-                    String::from("Elige un dispositivo…")
-                } else {
-                    let i = s.itemID as usize;
-                    let len = SendMessageW(s.hwndItem, CB_GETLBTEXTLEN, i, 0);
-                    if !(0..=1024).contains(&len) {
-                        return 1;
-                    }
-                    let mut buf = vec![0u16; len as usize + 1];
-                    SendMessageW(s.hwndItem, CB_GETLBTEXT, i, buf.as_mut_ptr() as isize);
-                    String::from_utf16_lossy(&buf[..len as usize])
-                };
-                text(
-                    s.hDC,
-                    SendMessageW(s.hwndItem, WM_GETFONT, 0, 0) as HFONT,
-                    &choice,
-                    area,
-                    if focused { GOLD } else { INK },
-                    DT_LEFT,
-                );
-                return 1;
-            }
-            let mut buf = [0u16; 100];
-            let count = GetWindowTextW(s.hwndItem, buf.as_mut_ptr(), 100) as usize;
-            let name = String::from_utf16_lossy(&buf[..count]);
-            let primary = matches!(s.CtlID as i32, VIDEO | AUDIO);
-            let bg = if s.itemState & ODS_SELECTED != 0 {
-                0x8a725c
-            } else if primary {
-                GOLD
-            } else {
-                0x38393f
-            };
-            let fg = if primary { 0x211c16 } else { INK };
-            block(s.hDC, s.rcItem, bg);
-            let f = font(15, 600);
-            text(s.hDC, f, &name, s.rcItem, fg, DT_CENTER);
-            DeleteObject(f);
-            if s.itemState & ODS_FOCUS != 0 {
-                DrawFocusRect(s.hDC, &s.rcItem);
-            }
+            let item = &*(l as *const DRAWITEMSTRUCT);
+            paint_item(
+                item.hDC,
+                item.rcItem,
+                item.hwndItem,
+                item.CtlID as i32,
+                item.itemState,
+            );
             1
         }
         WM_DESTROY => {
@@ -1012,22 +852,11 @@ unsafe fn screenshot(hwnd: HWND) -> Result<()> {
     }
     let prev = SelectObject(mem, bmp);
     UI.with(|u| u.borrow().as_ref().unwrap().draw(mem));
-    for id in [
-        CAM, EFFECT, QUALITY, GPU, MIC, ENGINE, DEST, VIDEO, AUDIO, REFRESH, CABLE,
-    ] {
-        let button = control(hwnd, id);
-        let mut pt = POINT::default();
-        ClientToScreen(button, &mut pt);
-        ScreenToClient(hwnd, &mut pt);
-        let saved = SaveDC(mem);
-        SetViewportOrgEx(mem, pt.x, pt.y, null_mut());
-        SendMessageW(
-            button,
-            WM_PRINT,
-            mem as usize,
-            (PRF_CLIENT | PRF_NONCLIENT | PRF_ERASEBKGND | PRF_CHILDREN) as isize,
-        );
-        RestoreDC(mem, saved);
+    for &(id, x, y, w, h, _) in BUTTONS {
+        let item = control(hwnd, id);
+        if IsWindowVisible(item) != 0 {
+            paint_item(mem, rect(x, y, w, h), item, id, 0);
+        }
     }
     GdiFlush();
     let pixels = std::slice::from_raw_parts_mut(data.cast::<u8>(), (WIDTH * HEIGHT * 4) as usize);
@@ -1058,7 +887,13 @@ pub fn open(fixture: bool) -> Result<()> {
     unsafe {
         let name = wide("BookiPulseLive");
         let instance = GetModuleHandleW(null());
+        // The native 48 px DIB from the same multi-size capybara icon as the dock.
+        let brand = include_bytes!("../../../legacy/assets/brand/Pulso.ico");
+        let mark = &brand[7950..17590];
+        let logo =
+            CreateIconFromResourceEx(mark.as_ptr(), mark.len() as u32, 1, 0x30000, 48, 48, 0);
         let class = WNDCLASSW {
+            hIcon: logo,
             lpfnWndProc: Some(handler),
             hInstance: instance,
             lpszClassName: name.as_ptr(),
@@ -1088,6 +923,13 @@ pub fn open(fixture: bool) -> Result<()> {
         if hwnd.is_null() {
             return Err(Issue::Device);
         }
+        let dark = 1i32;
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            windows::Win32::Foundation::HWND(hwnd),
+            windows::Win32::Graphics::Dwm::DWMWA_USE_IMMERSIVE_DARK_MODE,
+            (&dark as *const i32).cast(),
+            4,
+        );
         let panel = Panel::new(hwnd, fixture);
         #[cfg(test)]
         let mut panel = panel;
@@ -1133,7 +975,7 @@ pub fn open(fixture: bool) -> Result<()> {
             {
                 ShowWindow(hwnd, SW_SHOWNOACTIVATE);
                 UpdateWindow(hwnd);
-                for id in [CAM, EFFECT, QUALITY, GPU, MIC, ENGINE, DEST] {
+                for id in [CAM, QUALITY, GPU, MIC, ENGINE, DEST] {
                     assert_eq!(index(hwnd, id), 0);
                 }
                 screenshot(hwnd)?;
