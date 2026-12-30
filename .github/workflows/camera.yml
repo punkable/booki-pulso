@@ -1,0 +1,32 @@
+name: Pulse local portrait test on Windows
+on:
+  push:
+    branches: [feature/pulse-rtx]
+    paths: [lab/camera/**, .github/workflows/camera.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  portrait:
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249
+        with:
+          toolchain: "1.101.0"
+      - name: Test built-in WinML on a public still image
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = (Resolve-Path lab/camera/Cargo.toml).Path
+          Set-Location (New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP portrait))
+          curl.exe -fsS --max-filesize 450000 'https://raw.githubusercontent.com/royshil/obs-backgroundremoval/132e15f147504f1a07b632806c1073e368065fb6/data/models/selfie_segmentation.onnx' -o selfie.onnx
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          curl.exe -fsS --max-filesize 1000000 'https://raw.githubusercontent.com/matplotlib/matplotlib/v3.10.0/lib/matplotlib/mpl-data/sample_data/grace_hopper.jpg' -o hopper.jpg
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo run --release --locked --manifest-path $manifest
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if (!(Test-Path pulse-green.png) -or !(Test-Path pulse-blur.png)) { throw 'Missing results' }

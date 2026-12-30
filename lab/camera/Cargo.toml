@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "pulse-camera-test"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+sha2 = "0.10"
+
+[target.'cfg(not(windows))'.dependencies]
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-23"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["AI_MachineLearning", "Win32_System_WinRT"] }
